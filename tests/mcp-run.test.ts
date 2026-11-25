@@ -26,7 +26,7 @@ const input = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function harness(options: { model?: any; now?: number; jobs?: any[]; reject?: (payload: any) => string | undefined } = {}) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function harness(options: { model?: any; now?: number; jobs?: any[]; reject?: (payload: any) => string | undefined; adsets?: Record<string, any> } = {}) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const created: any[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
   const prepared: any[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
   const started: string[] = [];
@@ -35,6 +35,7 @@ function harness(options: { model?: any; now?: number; jobs?: any[]; reject?: (p
     user: "alice",
     call: async (path: string) => {
       if (path === MODEL_AD.id) return options.model || MODEL_AD;
+      if (options.adsets?.[path]) return options.adsets[path];
       throw new Error(`unexpected ${path}`);
     },
     selectedAccounts: async () => null,
@@ -138,7 +139,7 @@ test("plan_campaign copies the model adset for a new adset and honors per-ad cop
   assert.equal(run.placement, "adset");
   assert.equal(run.adsetName, "ADV 2");
   assert.equal(run.campaignName, undefined);
-  assert.equal(run.runName, "ADV 2");
+  assert.equal(run.runName, "WhatsApp - Portabilidad · 1 anuncio");
   assert.deepEqual(run.structureGroups, [{ key: "single", name: "ADV 2", rowKeys: ["a"] }]);
   assert.deepEqual([run.ads[0].runIndex, run.ads[0].targetGroup, run.ads[0].adset, run.ads[0].message, run.ads[0].title], [2, "single", "900000000000005", "Otro texto", "Otro título"]);
 });
@@ -289,4 +290,33 @@ test("a model ad without a Page is rejected at plan time, not after approval", a
   const noPage = { ...MODEL_AD, creative: { ...MODEL_AD.creative, object_story_spec: story } };
   const h = harness({ model: noPage });
   await assert.rejects(h.tool("plan_campaign").run(input(), h.ctx), /no informa la Página/);
+});
+
+test("explicit structure arguments that the placement would drop are rejected (S7)", async () => {
+  const { ctx, created, tool } = harness();
+  await assert.rejects(tool("plan_campaign").run(input({ targetAdset: "900000000000004" }), ctx), /targetAdset/);
+  await assert.rejects(tool("plan_campaign").run(input({ placement: "ads" }), ctx), /campaignName/);
+  await assert.rejects(tool("plan_campaign").run(input({ placement: "ads", campaignName: undefined }), ctx), /adsetName/);
+  await assert.rejects(tool("plan_campaign").run(input({ placement: "adset" }), ctx), /campaignName/);
+  assert.equal(created.length, 0);
+});
+
+test("placement ads records the chosen target adset as the run's adset, only within the model campaign (S7, history IDs)", async () => {
+  const adsets = { "900000000000004": { id: "900000000000004", campaign_id: "900000000000008" }, "900000000000006": { id: "900000000000006", campaign_id: "555" } };
+  const { ctx, created, tool } = harness({ adsets });
+  const r: any = await tool("plan_campaign").run(input({ placement: "ads", campaignName: undefined, adsetName: undefined, targetAdset: "900000000000004" }), ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  await tool("execute_plan").run({ planId: r.planId, plan: r.plan }, ctx);
+  assert.equal(created[0].campaign, "900000000000008");
+  assert.equal(created[0].adset, "900000000000004");
+  assert.deepEqual(created[0].ads.map((a: any) => a.adset), ["900000000000004", "900000000000004"]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  await assert.rejects(tool("plan_campaign").run(input({ placement: "ads", campaignName: undefined, adsetName: undefined, targetAdset: "900000000000006" }), ctx), /campaña del anuncio modelo/);
+  const perAd = input({ placement: "ads", campaignName: undefined, adsetName: undefined, ads: [{ ...input().ads[0], adset: "900000000000006" }] });
+  await assert.rejects(tool("plan_campaign").run(perAd, ctx), /campaña del anuncio modelo/);
+  assert.equal(created.length, 1);
+});
+
+test("placement adset names the run like the upload form (S7)", async () => {
+  const { ctx, tool } = harness();
+  const r: any = await tool("plan_campaign").run(input({ placement: "adset", campaignName: undefined }), ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(r.plan.runName, "Ventas - Remera Térmica · 2 anuncios");
 });

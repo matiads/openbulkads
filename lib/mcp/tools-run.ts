@@ -29,8 +29,12 @@ function checkNames(p: { placement: string; campaignName?: string; adsetName?: s
   if (p.placement === "campaign" && !p.campaignName) ctx.addIssue({ code: "custom", message: "Crear campaña nueva necesita campaignName", path: ["campaignName"] });
   if (p.placement !== "ads" && !p.adsetName) ctx.addIssue({ code: "custom", message: "Crear un conjunto nuevo necesita adsetName", path: ["adsetName"] });
 }
-function checkStructure(p: { placement: string; campaignName?: string; adsetName?: string; ads: { adset?: string }[] }, ctx: z.RefinementCtx) {
+// Input only: an argument the chosen placement would silently drop is an error, not a no-op.
+function checkStructure(p: { placement: string; targetAdset?: string; campaignName?: string; adsetName?: string; ads: { adset?: string }[] }, ctx: z.RefinementCtx) {
   checkNames(p, ctx);
+  if (p.targetAdset && p.placement !== "ads") ctx.addIssue({ code: "custom", message: "targetAdset sólo vale para placement ads (estructura existente)", path: ["targetAdset"] });
+  if (p.campaignName && p.placement !== "campaign") ctx.addIssue({ code: "custom", message: "campaignName sólo vale para placement campaign (Crear campaña nueva)", path: ["campaignName"] });
+  if (p.adsetName && p.placement === "ads") ctx.addIssue({ code: "custom", message: "adsetName no vale para placement ads (estructura existente)", path: ["adsetName"] });
   if (p.placement !== "ads" && p.ads.some((a) => a.adset)) ctx.addIssue({ code: "custom", message: "ads[].adset sólo vale para placement ads (estructura existente)", path: ["ads"] });
 }
 
@@ -50,7 +54,7 @@ const planAd = z.object({
 }).strict();
 const planSchema = z.object({
   version: z.literal(2), account: z.string().regex(/^act_\d+$/), modelAd: metaId, placement: z.enum(PLACEMENTS), runName: name, campaignName: name.optional(), adsetName: name.optional(),
-  modelCampaign: metaId, modelAdset: metaId, modelCreative: metaId, page: metaId, instagram: metaId.or(z.literal("")),
+  modelCampaign: metaId, modelAdset: metaId, targetAdset: metaId, modelCreative: metaId, page: metaId, instagram: metaId.or(z.literal("")),
   ads: z.array(planAd).min(1).max(20), createdAt: z.string().datetime(), expiresAt: z.string().datetime(),
 }).strict().superRefine(checkNames);
 type Plan = z.infer<typeof planSchema>;
@@ -73,7 +77,7 @@ export function runPlanPayload(plan: Plan, id: string) {
     message: a.message, title: a.title, description: a.description, link: a.link, urlTags: a.urlTags, cta: a.cta,
   }));
   return {
-    kind: "run-plan", runId: id, runName: plan.runName, runTotal, account: plan.account, campaign: plan.modelCampaign, adset: plan.modelAdset, placement: plan.placement,
+    kind: "run-plan", runId: id, runName: plan.runName, runTotal, account: plan.account, campaign: plan.modelCampaign, adset: plan.targetAdset, placement: plan.placement,
     ...(plan.placement === "campaign" ? { campaignName: plan.campaignName } : {}), ...(plan.placement !== "ads" ? { adsetName: plan.adsetName } : {}),
     structureGroups: groups, ads,
   };
@@ -152,9 +156,9 @@ export const runTools: McpTool<McpContext>[] = [
       const created = now();
       const plan: Plan = {
         version: 2, account: target, modelAd: input.modelAd, placement: input.placement,
-        runName: input.placement === "campaign" ? input.campaignName! : input.placement === "adset" ? input.adsetName! : `${v.campaign.name} · ${input.ads.length} anuncio${input.ads.length === 1 ? "" : "s"}`,
+        runName: input.placement === "campaign" ? input.campaignName! : `${v.campaign.name} · ${input.ads.length} anuncio${input.ads.length === 1 ? "" : "s"}`,
         ...(input.placement === "campaign" ? { campaignName: input.campaignName } : {}), ...(input.placement !== "ads" ? { adsetName: input.adsetName } : {}),
-        modelCampaign: v.campaign.id, modelAdset: v.adset.id, modelCreative: model.creativeId, page: model.page, instagram: model.instagram,
+        modelCampaign: v.campaign.id, modelAdset: v.adset.id, targetAdset: input.placement === "ads" ? input.targetAdset || v.adset.id : v.adset.id, modelCreative: model.creativeId, page: model.page, instagram: model.instagram,
         ads: input.ads.map((a) => ({
           name: a.name, source: a.creative ? "existing" as const : "drive" as const, ...(a.creative ? { creative: a.creative } : { type: a.type, drive: a.drive }),
           // A new adset is a copy of the model adset (same destination and identity), so ads are validated against it.
@@ -163,6 +167,12 @@ export const runTools: McpTool<McpContext>[] = [
         })),
         createdAt: new Date(created).toISOString(), expiresAt: new Date(created + PLAN_TTL_MS).toISOString(),
       };
+      // The UI pickers only offer adsets of the selected campaign: every other adset an ad goes to must belong to the model campaign.
+      const others = [...new Set([plan.targetAdset, ...plan.ads.map((a) => a.adset)].filter((id) => id !== v.adset.id))];
+      for (const id of others) {
+        const found = await session.call(id, { fields: "id,campaign_id" });
+        if (String(found?.campaign_id) !== v.campaign.id) throw new Error(`El conjunto ${id} no pertenece a la campaña del anuncio modelo (${v.campaign.name}).`);
+      }
       const parsed = planSchema.safeParse(plan);
       if (!parsed.success) throw new Error(`Parámetros inválidos: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
       // The same checks a UI load runs (destination, CTA, WhatsApp number, IG identity, lead form, Drive link), job by job, without storing anything.
