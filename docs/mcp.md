@@ -1,0 +1,81 @@
+# Servidor MCP: lanzar campañas con lenguaje natural
+
+OpenBulkAds expone un servidor [MCP](https://modelcontextprotocol.io) en `/api/mcp`. Con él, un agente (Claude Code, Claude Desktop, Cursor u otro cliente MCP) puede hacer lo mismo que hacés en la pantalla de carga: leer un anuncio modelo, listar los creativos de una carpeta de Drive, armar una campaña nueva y crearla **en pausa**.
+
+> El agente propone y vos aprobás. Nada se crea sin un plan que hayas visto, y nada se activa: activar sigue siendo tuyo, en Ads Manager.
+
+## Cómo funciona
+
+1. Le pedís al agente algo como: *"Subí lo de esta carpeta de Drive a Demo Store, una campaña por producto, copiando el anuncio 900000000000007, con este copy y link a la home"*.
+2. El agente usa las herramientas de lectura (`get_ad`, `list_drive_folder`) y arma un plan con `plan_campaign`. **No crea nada.**
+3. Te muestra el resumen: campaña y conjunto nuevos, presupuesto heredado del modelo, cantidad de imágenes y videos, copy, link y botón.
+4. Si lo aprobás, ejecuta `execute_plan`. La carga corre en el servidor (aunque cierres el chat) y queda en el **Historial** como cualquier carga de la UI.
+5. Sigue el avance con `get_run` y, si algo quedó pendiente, lo retoma con `retry_run`.
+
+## Configuración
+
+El servidor MCP está **apagado** hasta que configures estas variables en el servidor de OpenBulkAds y lo reinicies:
+
+| Variable | Para qué sirve |
+| --- | --- |
+| `MCP_TOKEN` | Secreto de al menos 32 caracteres que el cliente manda como `Authorization: Bearer <token>`. Generalo con `openssl rand -base64 48`. Sin esta variable (o con menos de 32 caracteres) `/api/mcp` responde 404. |
+| `MCP_OWNER_EMAIL` | Email del usuario de OpenBulkAds cuyo token de Meta y cuentas usa el MCP. |
+
+Tratá `MCP_TOKEN` como una contraseña: quien lo tenga puede crear anuncios en pausa en las cuentas de ese usuario. Para revocarlo, cambiá el valor y reiniciá. Es un acceso provisorio: más adelante se reemplaza por claves por usuario.
+
+## Conectar un cliente
+
+Usá la URL con la que accedés a OpenBulkAds (por ejemplo, la de Tailscale) seguida de `/api/mcp`.
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http openbulkads https://ads.example.com/api/mcp \
+  --header "Authorization: Bearer $MCP_TOKEN"
+```
+
+**Otros clientes** (configuración JSON con transporte HTTP):
+
+```json
+{
+  "mcpServers": {
+    "openbulkads": {
+      "type": "http",
+      "url": "https://ads.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer <MCP_TOKEN>" }
+    }
+  }
+}
+```
+
+El servidor es *stateless*: responde JSON a cada `POST` y no abre un stream con `GET` (devuelve 405).
+
+## Herramientas
+
+| Herramienta | Qué hace | ¿Escribe en Meta? |
+| --- | --- | --- |
+| `list_accounts` | Cuentas publicitarias habilitadas en Configuración. | No |
+| `list_campaigns` | Campañas de una cuenta, con búsqueda por nombre. Presupuestos en la moneda de la cuenta. | No |
+| `list_ads` | Anuncios de una campaña con su conjunto, para elegir el modelo. | No |
+| `get_ad` | Describe un anuncio modelo: campaña, conjunto, conversión, Página/Instagram y copy. | No |
+| `list_drive_folder` | Imágenes y videos de una carpeta **pública** de Drive, con su link de archivo y tamaño. Marca los que superan el límite de OpenBulkAds. | No |
+| `plan_campaign` | Arma el plan de una campaña nueva copiada del modelo (un conjunto, hasta 20 anuncios) y devuelve un `planId`. | No |
+| `execute_plan` | Crea en pausa el plan aprobado. Exige el `planId` y el plan exactos. | Sí, en pausa |
+| `get_run` | Estado de una carga: campaña y conjunto creados y cada anuncio. | No |
+| `retry_run` | Retoma una carga: sigue lo pendiente y reintenta sólo lo que no puede duplicar objetos (por ejemplo, una descarga de Drive que falló). | Sí, en pausa |
+
+No hay herramientas para activar, borrar ni editar objetos existentes.
+
+## Garantías
+
+- **Plan aprobado = plan ejecutado.** El `planId` es una firma (HMAC con `MCP_TOKEN`) del plan exacto. Si el agente cambia algo después de mostrártelo, `execute_plan` lo rechaza y hay que volver a planificar. Un plan vence a las 24 horas.
+- **Sin duplicados por repetir.** Ejecutar dos veces el mismo plan retoma la misma carga en lugar de crear otra.
+- **Mismo motor que la UI.** El MCP crea las mismas operaciones que la pantalla de carga, con las mismas validaciones (cuenta, identidad del anuncio modelo, destino HTTPS, tipo de archivo) y los mismos estados dudosos que no se reintentan solos.
+- **Respeta los límites de Meta.** Si Meta pide una pausa, la carga espera y sigue sola en vez de fallar.
+
+## Límites actuales
+
+- `plan_campaign` sólo arma campañas de **sitio web / conversiones**, copiando la campaña del anuncio modelo con un conjunto. Para WhatsApp, Messenger, Instagram Direct o formularios usá la UI.
+- `list_drive_folder` lee la página pública de la carpeta (no usa la API de Google). La carpeta tiene que estar compartida como "Cualquier persona con el enlace" y no recorre subcarpetas. Si no se puede leer, el agente te pide los links de cada archivo.
+- Los archivos tienen que pesar menos que el límite de OpenBulkAds (`NEXT_PUBLIC_MEDIA_LIMIT_MB`, 250 MB por defecto). Comprimí los videos más pesados antes de cargarlos.
+- Todo el MCP actúa como un único usuario (`MCP_OWNER_EMAIL`).

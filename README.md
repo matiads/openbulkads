@@ -43,6 +43,7 @@ No hace falta ser técnico para **usarlo**. Para **instalarlo** sí conviene una
 - 🎬 **Subir videos pesados** (hasta 250 MB) desde tu compu o un link público de Google Drive.
 - 💾 **Guardar presets** por cuenta: campaña, conjunto, identidad, textos y distribución, listos para reusar.
 - 📜 **Historial completo** con los IDs y errores de Meta, para que nunca cargues algo dos veces por error.
+- 🤖 **Lanzar campañas con lenguaje natural** desde un agente (Claude Code u otro cliente MCP): vos aprobás el plan y se crea en pausa. Ver la [guía del servidor MCP](docs/mcp.md).
 
 ## ¿Cómo funciona? (en 3 pasos)
 
@@ -141,6 +142,8 @@ Las variables están documentadas en [`.env.example`](.env.example). Las princip
 | `ALLOWED_DEV_ORIGINS` | no | Hostnames adicionales permitidos en `next dev` (opcional; el host de `BETTER_AUTH_URL` se incluye automáticamente). |
 | `MEDIA_ROOT` | sí | Carpeta privada donde se guardan los archivos, fuera del web root. |
 | `NEXT_PUBLIC_MEDIA_LIMIT_MB` | no | Límite de tamaño por archivo en MB (default 250). Cambiarlo requiere reconstruir. |
+| `MCP_TOKEN` | no | Activa el servidor MCP en `/api/mcp`: secreto de 32+ caracteres que el cliente manda como Bearer. Sin él, el endpoint queda apagado. Ver [docs/mcp.md](docs/mcp.md). |
+| `MCP_OWNER_EMAIL` | con `MCP_TOKEN` | Usuario de OpenBulkAds cuyo token de Meta usa el MCP. |
 
 ### Desarrollo local
 
