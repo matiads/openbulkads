@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import type { RunJob } from "../run-executor";
 
 // What every MCP tool gets: the owner bound to MCP_TOKEN and a Meta caller that honors
@@ -26,25 +27,38 @@ export async function ownerFromEnv(env: Record<string, string | undefined> = pro
   return found.user.id;
 }
 
+// Plans are signed with a key only the server knows. Never MCP_TOKEN: the client holds it and
+// could sign its own plans, skipping plan_campaign's checks.
+export function planSecretFrom(encryptionKey: string | undefined): string | undefined {
+  return encryptionKey ? createHmac("sha256", encryptionKey).update("openbulkads:mcp-plan:v1").digest("hex") : undefined;
+}
+
 export function serverContext(): McpContext {
   let session: Promise<McpSession> | undefined;
   return {
     resolve() {
       session ||= (async () => {
-        const [{ meta }, { settings, selectedAccounts }, { createJob }, { executeRun, listRunJobs }, { after }] = await Promise.all([
-          import("../server"), import("../settings"), import("../job-create"), import("../run-executor"), import("next/server"),
+        const [{ meta, runtime }, { settings, selectedAccounts }, { createJob }, { executeRun, listRunJobs }, { after }, { repositories }, { runAndRecord }] = await Promise.all([
+          import("../server"), import("../settings"), import("../job-create"), import("../run-executor"), import("next/server"), import("../repositories"), import("./tools-run"),
         ]);
         const user = await ownerFromEnv();
         return {
           user,
           call: await meta(user),
           selectedAccounts: async () => selectedAccounts((await settings(user)).selected_accounts),
-          planSecret: process.env.MCP_TOKEN,
+          planSecret: planSecretFrom(runtime.TOKEN_ENCRYPTION_KEY),
           now: () => Date.now(),
           createJob: (payload) => createJob(user, payload),
           listRunJobs: (runId) => listRunJobs(user, runId),
           // Runs continue after the MCP response; claims keep a browser resume from double-writing.
-          startRun: (runId) => after(() => executeRun(user, runId).catch((e) => console.error("MCP run failed", runId, e))),
+          startRun: (runId) => after(() => runAndRecord(() => executeRun(user, runId), async (error) => {
+            const planJob = (await listRunJobs(user, runId)).find((job) => job.kind === "run-plan");
+            if (!planJob) return;
+            const state = { ...planJob.state, runError: error };
+            if (!error) delete state.runError;
+            if (error) console.error("MCP run failed", runId, error);
+            await (await repositories()).jobs.update(planJob.id, user, { state: JSON.stringify(state), updated: Date.now(), expectedStatuses: ["done"] });
+          })),
         };
       })();
       return session;

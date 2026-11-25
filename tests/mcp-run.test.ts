@@ -156,3 +156,63 @@ test("there is no tool that activates, deletes or edits live objects", async () 
   const { mcpTools } = await import("../lib/mcp/server");
   assert.deepEqual(mcpTools.map((t) => t.name).sort(), ["execute_plan", "get_ad", "get_run", "list_accounts", "list_ads", "list_campaigns", "list_drive_folder", "plan_campaign", "retry_run"]);
 });
+
+import { createHmac } from "node:crypto";
+import { stableStringify } from "../lib/mcp/plan";
+test("a client holding only the Bearer token cannot sign its own plan (S4)", async () => {
+  const { ctx, created, started, tool } = harness();
+  const preview: any = await tool("plan_campaign").run(input(), ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const forged = { ...preview.plan, cta: "LEARN_MORE", ads: [{ name: "x", type: "image", drive: "https://drive.google.com/file/d/1exampleimagexxxxxxxxxxxxxxxxxx/view" }] };
+  const MCP_TOKEN = "t".repeat(40);
+  const planId = createHmac("sha256", MCP_TOKEN).update("alice\n" + stableStringify(forged)).digest("hex").slice(0, 32);
+  await assert.rejects(tool("execute_plan").run({ planId, plan: forged }, ctx), /plan_campaign/);
+  assert.equal(created.length, 0);
+  assert.equal(started.length, 0);
+  assert.notEqual(SECRET, MCP_TOKEN);
+});
+
+test("execute_plan re-validates the plan shape even with a valid signature", async () => {
+  const { ctx, created, tool, session } = harness();
+  const { signPlan } = await import("../lib/mcp/plan");
+  const preview: any = await tool("plan_campaign").run(input(), ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const bad = { ...preview.plan, account: "not-an-account" };
+  await assert.rejects(tool("execute_plan").run({ planId: signPlan(SECRET, "alice", bad), plan: bad }, ctx), /plan_campaign/);
+  assert.equal(created.length, 0);
+  assert.ok(session);
+});
+
+test("ad names longer than the run schema allows are rejected at plan time (D3)", async () => {
+  const { ctx, tool } = harness();
+  await assert.rejects(tool("plan_campaign").run(input({ ads: [{ name: "n".repeat(150), type: "image", drive: "https://drive.google.com/file/d/1exampleimagexxxxxxxxxxxxxxxxxx/view" }] }), ctx), /ads\.0\.name/);
+});
+
+test("a run that failed before creating any job is reported as failed with its error (S1)", async () => {
+  const failedPlan = [{ ...runJobs[0], state: { stage: "planned", runError: "La campaña modelo está archivada." } }];
+  const { ctx, tool } = harness({ jobs: failedPlan });
+  const result: any = await tool("get_run").run({ runId: RUN }, ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(result.status, "failed");
+  assert.equal(result.error, "La campaña modelo está archivada.");
+  assert.equal(result.campaignId, undefined);
+});
+
+import { runAndRecord } from "../lib/mcp/tools-run";
+test("server runs record a failed outcome on the run and clear it when a retry starts", async () => {
+  const marks: Array<string | undefined> = [];
+  await runAndRecord(async () => ({ status: "failed", error: "Meta rechazó la copia." }), async (e) => { marks.push(e); });
+  assert.deepEqual(marks, [undefined, "Meta rechazó la copia."]);
+  marks.length = 0;
+  await runAndRecord(async () => { throw new Error("se cayó"); }, async (e) => { marks.push(e); });
+  assert.deepEqual(marks, [undefined, "se cayó"]);
+  marks.length = 0;
+  await runAndRecord(async () => ({ status: "partial" }), async (e) => { marks.push(e); });
+  assert.deepEqual(marks, [undefined]);
+});
+
+import { planSecretFrom } from "../lib/mcp/context";
+test("the plan signing key is derived from the server-only encryption key", () => {
+  const key = "A".repeat(43) + "=";
+  assert.equal(planSecretFrom(undefined), undefined);
+  assert.equal(planSecretFrom(key), planSecretFrom(key));
+  assert.notEqual(planSecretFrom(key), key);
+  assert.match(planSecretFrom(key)!, /^[a-f0-9]{64}$/);
+});

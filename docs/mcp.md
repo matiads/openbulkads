@@ -68,7 +68,7 @@ No hay herramientas para activar, borrar ni editar objetos existentes.
 
 ## Garantías
 
-- **Plan aprobado = plan ejecutado.** El `planId` es una firma (HMAC con `MCP_TOKEN`) del plan exacto. Si el agente cambia algo después de mostrártelo, `execute_plan` lo rechaza y hay que volver a planificar. Un plan vence a las 24 horas.
+- **Plan aprobado = plan ejecutado.** El `planId` es una firma del plan exacto hecha con una clave que sólo conoce el servidor (derivada de `TOKEN_ENCRYPTION_KEY`, no de `MCP_TOKEN`), así que un cliente no puede fabricar planes salteando `plan_campaign`. Si el agente cambia algo después de mostrártelo, `execute_plan` lo rechaza y hay que volver a planificar. Un plan vence a las 24 horas.
 - **Sin duplicados por repetir.** Ejecutar dos veces el mismo plan retoma la misma carga en lugar de crear otra.
 - **Mismo motor que la UI.** El MCP crea las mismas operaciones que la pantalla de carga, con las mismas validaciones (cuenta, identidad del anuncio modelo, destino HTTPS, tipo de archivo) y los mismos estados dudosos que no se reintentan solos.
 - **Respeta los límites de Meta.** Si Meta pide una pausa, la carga espera y sigue sola en vez de fallar.

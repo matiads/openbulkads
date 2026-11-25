@@ -11,6 +11,9 @@ const PLAN_TTL_MS = 24 * 60 * 60 * 1000;
 const metaId = z.string().regex(/^\d+$/, "debe ser un ID numérico de Meta");
 const runId = z.string().uuid("debe ser el runId que devolvió execute_plan");
 const name = z.string().trim().min(1).max(200);
+// Ad names double as structure row keys, which the run-plan schema caps at 100 characters.
+const adName = z.string().trim().min(1).max(100);
+const adItem = z.object({ name: adName, type: z.enum(["image", "video"]), drive: z.string().min(1) });
 
 const planInput = z.object({
   account: z.string().regex(/^(act_)?\d+$/, "debe ser un ID de cuenta (act_123 o 123)"),
@@ -23,8 +26,14 @@ const planInput = z.object({
   link: z.string().min(1),
   urlTags: z.string().max(2048).default(""),
   cta: z.string().refine(isMetaCta, "no es un botón de Meta válido").optional(),
-  ads: z.array(z.object({ name, type: z.enum(["image", "video"]), drive: z.string().min(1) })).min(1).max(20),
+  ads: z.array(adItem).min(1).max(20),
 });
+// What execute_plan accepts, checked again after the signature as defense in depth.
+const planSchema = planInput.omit({ account: true, cta: true }).extend({
+  version: z.literal(1), account: z.string().regex(/^act_\d+$/), cta: z.string().refine(isMetaCta), modelCampaign: metaId, modelAdset: metaId, modelCreative: metaId,
+  page: metaId, instagram: metaId.or(z.literal("")), createdAt: z.string().datetime(), expiresAt: z.string().datetime(),
+  link: z.string().url().startsWith("https://"),
+}).strict();
 type Plan = Omit<z.infer<typeof planInput>, "cta" | "account"> & {
   version: 1; account: string; cta: string; modelCampaign: string; modelAdset: string; modelCreative: string;
   page: string; instagram: string; createdAt: string; expiresAt: string;
@@ -51,9 +60,21 @@ export function runPlanPayload(plan: Plan, id: string) {
 
 async function findRun(session: McpSession, id: string) {
   const jobs = await writable(session).listRunJobs(id);
-  const plan = jobs.find((job) => job.kind === "run-plan")?.payload;
-  if (!plan) throw new Error("Carga inexistente.");
-  return { jobs, plan };
+  const planJob = jobs.find((job) => job.kind === "run-plan");
+  if (!planJob) throw new Error("Carga inexistente.");
+  return { jobs, plan: planJob.payload, runError: planJob.state?.runError as string | undefined };
+}
+
+// Wraps a server run so a failure that happens before any job exists still reaches get_run:
+// the outcome is stored on the run (cleared when a new attempt starts).
+export async function runAndRecord(run: () => Promise<{ status: string; error?: string }>, record: (error: string | undefined) => Promise<void>) {
+  await record(undefined);
+  try {
+    const result = await run();
+    if (result.status === "failed") await record(result.error || "La carga falló.");
+  } catch (e) {
+    await record((e as Error).message || "La carga falló.");
+  }
 }
 
 export const runTools: McpTool<McpContext>[] = [
@@ -127,7 +148,7 @@ export const runTools: McpTool<McpContext>[] = [
       const session = await ctx.resolve();
       const { planSecret, now, createJob, startRun } = writable(session);
       const plan = (args.plan || {}) as Plan;
-      if (!verifyPlan(planSecret, session.user, plan, args.planId)) throw new Error("El plan no coincide con su planId. Volvé a llamar a plan_campaign y mostrale el plan al usuario.");
+      if (!verifyPlan(planSecret, session.user, plan, args.planId) || !planSchema.safeParse(plan).success) throw new Error("El plan no coincide con su planId. Volvé a llamar a plan_campaign y mostrale el plan al usuario.");
       if (!(Date.parse(plan.expiresAt) >= now())) throw new Error("El plan venció. Volvé a llamar a plan_campaign.");
       const id = runIdFromPlan(String(args.planId));
       await createJob(runPlanPayload(plan, id));
@@ -141,7 +162,7 @@ export const runTools: McpTool<McpContext>[] = [
     inputSchema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"], additionalProperties: false },
     async run(args, ctx) {
       const input = parseArgs(z.object({ runId }), args);
-      const { jobs, plan } = await findRun(await ctx.resolve(), input.runId);
+      const { jobs, plan, runError } = await findRun(await ctx.resolve(), input.runId);
       const target = runTarget(plan.placement === "ads" ? plan : undefined, jobs);
       const structure = jobs.filter((job) => job.kind === "template" || job.kind === "adset-copy");
       const ads = [...plan.ads].sort((a, b) => a.runIndex - b.runIndex).map((planned) => {
@@ -151,12 +172,14 @@ export const runTools: McpTool<McpContext>[] = [
         return { name: planned.name, status: job.status, ...(s.adId ? { adId: s.adId } : {}), ...(job.status !== "done" && s.stage ? { stage: s.stage } : {}), ...(job.status !== "done" && s.note ? { note: s.note } : {}), ...(s.error ? { error: s.error } : {}) };
       });
       const all = [...structure, ...ads];
-      const status = structure.some((job) => job.status === "failed" || job.status === "uncertain") ? "failed"
+      const active = all.some((job) => ["ready", "working", "waiting"].includes(job.status));
+      const status = runError && !active ? "failed" : structure.some((job) => job.status === "failed" || job.status === "uncertain") ? "failed"
         : all.some((job) => ["ready", "working", "waiting", "pending"].includes(job.status)) || structure.length === 0 ? "running"
         : ads.every((ad) => ad.status === "done") ? "done" : "partial";
       const act = String(plan.account || "").replace("act_", "");
       return {
         runId: input.runId, name: plan.runName || plan.campaignName, status,
+        ...(status === "failed" && runError ? { error: runError } : {}),
         ...(target.campaignId ? { campaignId: target.campaignId } : {}), ...(target.adsetId ? { adsetId: target.adsetId } : {}),
         ...(target.campaignId ? { adsManager: `https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${act}&selected_campaign_ids=${target.campaignId}` } : {}),
         ads,
