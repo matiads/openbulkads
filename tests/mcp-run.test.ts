@@ -1,0 +1,158 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { runTools } from "../lib/mcp/tools-run";
+import type { McpContext, McpSession } from "../lib/mcp/context";
+
+const SECRET = "k".repeat(40);
+const MODEL_AD = {
+  id: "900000000000007", name: "20260417 - PAUTA - REMERA TERMICA", status: "ACTIVE", account_id: "900000000000001",
+  campaign: { id: "900000000000008", name: "Ventas - Remera Térmica", objective: "OUTCOME_SALES", status: "ACTIVE", daily_budget: "1000000" },
+  adset: { id: "900000000000003", name: "Remera Termica - Videos", destination_type: "UNDEFINED" },
+  creative: { id: "900000000000012", name: "c", account_id: "900000000000001", object_story_spec: { page_id: "900000000000002", instagram_user_id: "900000000000014", video_data: { video_id: "1", title: "4.9/5", message: "Todo lo que necesitás", call_to_action: { type: "SHOP_NOW", value: { link: "https://shop.example/sample-shirt/" } } } } },
+};
+const MESSAGE = "CYBER DEMO 🔥\n\n✅ 35% OFF por transferencia";
+const input = (over: Record<string, unknown> = {}) => ({
+  account: "act_900000000000001",
+  modelAd: "900000000000007",
+  campaignName: "Cyber Demo - Sample Shirt",
+  adsetName: "Sample Shirt",
+  message: MESSAGE,
+  title: "CYBER DEMO 🔥 35% OFF x transferencia",
+  link: "https://shop.example/",
+  ads: [
+    { name: "Demo Sale - Sample Shirt-1", type: "image", drive: "https://drive.google.com/file/d/1exampleimagexxxxxxxxxxxxxxxxxx/view" },
+    { name: "Demo Sale-Sample Shirt-Video", type: "video", drive: "https://drive.google.com/file/d/1examplevideoxxxxxxxxxxxxxxxxxx/view" },
+  ],
+  ...over,
+});
+
+function harness(options: { model?: any; now?: number; jobs?: any[] } = {}) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const created: any[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const started: string[] = [];
+  const jobs = options.jobs || [];
+  const session: McpSession = {
+    user: "alice",
+    call: async (path: string) => {
+      if (path === MODEL_AD.id) return options.model || MODEL_AD;
+      throw new Error(`unexpected ${path}`);
+    },
+    selectedAccounts: async () => null,
+    planSecret: SECRET,
+    now: () => options.now ?? Date.parse("2026-10-30T12:00:00Z"),
+    createJob: async (payload) => { created.push(payload); return { id: "plan-job", status: "done", state: { stage: "planned" } }; },
+    listRunJobs: async (runId) => jobs.filter((j) => j.payload.runId === runId),
+    startRun: (runId) => { started.push(runId); },
+  };
+  const ctx: McpContext = { resolve: async () => session };
+  const tool = (name: string) => runTools.find((t) => t.name === name)!;
+  return { ctx, created, started, tool, session };
+}
+
+test("plan_campaign previews a new campaign copied from the model ad and creates nothing", async () => {
+  const { ctx, created, tool } = harness();
+  const result: any = await tool("plan_campaign").run(input(), ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.match(result.planId, /^[a-f0-9]{32}$/);
+  assert.equal(created.length, 0);
+  assert.deepEqual(result.summary, {
+    account: "act_900000000000001",
+    model: { campaign: "Ventas - Remera Térmica", adset: "Remera Termica - Videos", ad: "20260417 - PAUTA - REMERA TERMICA" },
+    newCampaign: "Cyber Demo - Sample Shirt",
+    newAdset: "Sample Shirt",
+    budget: { dailyBudget: 10000 },
+    status: "PAUSED",
+    images: 1,
+    videos: 1,
+    cta: "SHOP_NOW",
+    link: "https://shop.example/",
+    identity: { page: "900000000000002", instagram: "900000000000014" },
+  });
+  assert.equal(result.plan.message, MESSAGE);
+  assert.deepEqual(result.plan.ads.map((a: any) => [a.name, a.type]), [["Demo Sale - Sample Shirt-1", "image"], ["Demo Sale-Sample Shirt-Video", "video"]]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(result.plan.expiresAt, "2026-10-31T12:00:00.000Z");
+});
+
+test("plan_campaign rejects what the upload form would reject", async () => {
+  const { ctx, tool } = harness();
+  const plan = tool("plan_campaign");
+  const many = Array.from({ length: 21 }, (_, i) => ({ name: `a${i}`, type: "image", drive: "https://drive.google.com/file/d/1exampleimagexxxxxxxxxxxxxxxxxx/view" }));
+  await assert.rejects(plan.run(input({ ads: many }), ctx), /ads/);
+  await assert.rejects(plan.run(input({ ads: [input().ads[0], input().ads[0]] }), ctx), /nombres de los anuncios/);
+  await assert.rejects(plan.run(input({ ads: [{ name: "x", type: "image", drive: "https://example.com/x.jpg" }] }), ctx), /drive.google.com/);
+  await assert.rejects(plan.run(input({ link: "http://shop.example/" }), ctx), /HTTPS/);
+  await assert.rejects(plan.run(input({ cta: "NOT_A_CTA" }), ctx), /cta/);
+  await assert.rejects(plan.run(input({ account: "act_999" }), ctx), /otra cuenta/);
+  const carousel = { ...MODEL_AD, creative: { ...MODEL_AD.creative, asset_feed_spec: { images: [] } } };
+  await assert.rejects(harness({ model: carousel }).tool("plan_campaign").run(input(), harness({ model: carousel }).ctx), /carrusel/);
+  const whatsapp = { ...MODEL_AD, adset: { ...MODEL_AD.adset, destination_type: "WHATSAPP" } };
+  await assert.rejects(harness({ model: whatsapp }).tool("plan_campaign").run(input(), harness({ model: whatsapp }).ctx), /sitio web/);
+});
+
+test("execute_plan creates the run exactly like the upload form and starts it on the server", async () => {
+  const { ctx, created, started, tool } = harness();
+  const preview: any = await tool("plan_campaign").run(input(), ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const result: any = await tool("execute_plan").run({ planId: preview.planId, plan: preview.plan }, ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(created.length, 1);
+  const run = created[0];
+  assert.match(run.runId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  const ad = { kind: "ad", runId: run.runId, runName: "Cyber Demo - Sample Shirt", runTotal: 3, account: "act_900000000000001", adset: "900000000000003", targetGroup: "single", source: "drive", page: "900000000000002", instagram: "900000000000014", message: MESSAGE, title: "CYBER DEMO 🔥 35% OFF x transferencia", description: "", link: "https://shop.example/", urlTags: "", cta: "SHOP_NOW", model: "900000000000012" };
+  assert.deepEqual(run, {
+    kind: "run-plan", runId: run.runId, runName: "Cyber Demo - Sample Shirt", runTotal: 3, account: "act_900000000000001",
+    campaign: "900000000000008", adset: "900000000000003", placement: "campaign", campaignName: "Cyber Demo - Sample Shirt", adsetName: "Sample Shirt",
+    structureGroups: [{ key: "single", name: "Sample Shirt", rowKeys: ["Demo Sale - Sample Shirt-1", "Demo Sale-Sample Shirt-Video"] }],
+    ads: [
+      { ...ad, runIndex: 2, name: "Demo Sale - Sample Shirt-1", mediaType: "image", drive: "https://drive.google.com/file/d/1exampleimagexxxxxxxxxxxxxxxxxx/view" },
+      { ...ad, runIndex: 3, name: "Demo Sale-Sample Shirt-Video", mediaType: "video", drive: "https://drive.google.com/file/d/1examplevideoxxxxxxxxxxxxxxxxxx/view" },
+    ],
+  });
+  assert.deepEqual(started, [run.runId]);
+  assert.deepEqual(result, { runId: run.runId, status: "started", name: "Cyber Demo - Sample Shirt" });
+  // Executing the same approved plan again targets the same run, so jobs are reused, never duplicated.
+  const again: any = await tool("execute_plan").run({ planId: preview.planId, plan: preview.plan }, ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(again.runId, run.runId);
+});
+
+test("execute_plan refuses a plan that changed after the preview, a wrong planId or an expired plan", async () => {
+  const { ctx, created, started, tool } = harness();
+  const preview: any = await tool("plan_campaign").run(input(), ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  await assert.rejects(tool("execute_plan").run({ planId: preview.planId, plan: { ...preview.plan, message: "otro copy" } }, ctx), /plan_campaign/);
+  await assert.rejects(tool("execute_plan").run({ planId: "0".repeat(32), plan: preview.plan }, ctx), /plan_campaign/);
+  const later = harness({ now: Date.parse("2026-11-01T12:00:00Z") });
+  await assert.rejects(later.tool("execute_plan").run({ planId: preview.planId, plan: preview.plan }, later.ctx), /venció/);
+  assert.equal(created.length + later.created.length, 0);
+  assert.equal(started.length + later.started.length, 0);
+});
+
+const RUN = "11111111-1111-4111-8111-111111111111";
+const runJobs = [
+  { id: "p", kind: "run-plan", status: "done", payload: { kind: "run-plan", runId: RUN, runName: "Cyber", placement: "campaign", campaign: "10", adset: "20", account: "act_1", ads: [{ name: "a", runIndex: 2 }, { name: "b", runIndex: 3 }] }, state: { stage: "planned" } },
+  { id: "t", kind: "template", status: "done", payload: { kind: "template", runId: RUN, runIndex: 1 }, state: { stage: "done", campaignId: "C9", copiedSets: [{ id: "S9" }] } },
+  { id: "ja", kind: "ad", status: "done", payload: { kind: "ad", runId: RUN, runIndex: 2, name: "a" }, state: { stage: "done", adId: "A1" } },
+  { id: "jb", kind: "ad", status: "waiting", payload: { kind: "ad", runId: RUN, runIndex: 3, name: "b" }, state: { stage: "video", note: "Meta está procesando el video." } },
+];
+
+test("get_run reports the created campaign, adset and each ad", async () => {
+  const { ctx, tool } = harness({ jobs: runJobs });
+  const result: any = await tool("get_run").run({ runId: RUN }, ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.deepEqual(result, {
+    runId: RUN, name: "Cyber", status: "running", campaignId: "C9", adsetId: "S9",
+    adsManager: "https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=1&selected_campaign_ids=C9",
+    ads: [{ name: "a", status: "done", adId: "A1" }, { name: "b", status: "waiting", stage: "video", note: "Meta está procesando el video." }],
+  });
+  const done = runJobs.map((j) => (j.id === "jb" ? { ...j, status: "failed", state: { stage: "creative", error: "Meta rechazó el creativo." } } : j));
+  const partial: any = await harness({ jobs: done }).tool("get_run").run({ runId: RUN }, harness({ jobs: done }).ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(partial.status, "partial");
+  assert.deepEqual(partial.ads[1], { name: "b", status: "failed", stage: "creative", error: "Meta rechazó el creativo." });
+  await assert.rejects(tool("get_run").run({ runId: "22222222-2222-4222-8222-222222222222" }, ctx), /Carga inexistente/);
+});
+
+test("retry_run resumes an existing run on the server", async () => {
+  const { ctx, started, tool } = harness({ jobs: runJobs });
+  assert.deepEqual(await tool("retry_run").run({ runId: RUN }, ctx), { runId: RUN, status: "started" });
+  assert.deepEqual(started, [RUN]);
+  await assert.rejects(tool("retry_run").run({ runId: "22222222-2222-4222-8222-222222222222" }, ctx), /Carga inexistente/);
+});
+
+test("there is no tool that activates, deletes or edits live objects", async () => {
+  const { mcpTools } = await import("../lib/mcp/server");
+  assert.deepEqual(mcpTools.map((t) => t.name).sort(), ["execute_plan", "get_ad", "get_run", "list_accounts", "list_ads", "list_campaigns", "list_drive_folder", "plan_campaign", "retry_run"]);
+});

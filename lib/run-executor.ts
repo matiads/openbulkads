@@ -16,15 +16,19 @@ export type RunResult = { runId: string; name: string; status: "done" | "partial
 
 const MAX_STEPS = 200;
 
+// Owner-scoped jobs of one run, parsed.
+export async function listRunJobs(user: string, runId: string): Promise<RunJob[]> {
+  const { repositories } = await import("./repositories");
+  const rows = await (await repositories()).jobs.list(user);
+  return rows
+    .map((row) => ({ id: row.id, kind: row.kind, status: row.status, payload: JSON.parse(row.payload), state: JSON.parse(row.state) }))
+    .filter((job) => job.payload.runId === runId);
+}
+
 async function defaultDeps(): Promise<RunDeps> {
-  const [{ createJob }, { advanceJob }, { repositories }] = await Promise.all([import("./job-create"), import("./job-runner"), import("./repositories")]);
+  const [{ createJob }, { advanceJob }] = await Promise.all([import("./job-create"), import("./job-runner")]);
   return {
-    async listRunJobs(user, runId) {
-      const rows = await (await repositories()).jobs.list(user);
-      return rows
-        .map((row) => ({ id: row.id, kind: row.kind, status: row.status, payload: JSON.parse(row.payload), state: JSON.parse(row.state) }))
-        .filter((job) => job.payload.runId === runId);
-    },
+    listRunJobs,
     createJob,
     advanceJob: (user, jobId, retry) => advanceJob(user, jobId, retry),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
