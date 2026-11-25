@@ -11,7 +11,8 @@ export async function mcpAccess(request: Request, env: Record<string, string | u
   const token = env.MCP_TOKEN || "";
   // A missing or weak secret keeps the endpoint off instead of exposing Meta writes.
   if (token.length < MIN_TOKEN_LENGTH) return { kind: "disabled" };
-  // MCP clients do not send Origin; a browser does, so a foreign Origin is a rebinding attempt.
+  // Defense in depth only (the Bearer token is the control): MCP clients send no Origin, a browser
+  // does. It does not stop DNS rebinding where Origin and Host both name the attacker's domain.
   if (request.headers.get("origin") && !isSameOriginWrite(request)) return { kind: "forbidden" };
   const match = /^Bearer (.+)$/.exec(request.headers.get("authorization") || "");
   if (!match) return { kind: "unauthorized" };

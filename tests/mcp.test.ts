@@ -76,3 +76,37 @@ test("protocol errors use JSON-RPC codes", async () => {
   const invalid: any = await handleMessage({ id: 8, method: "ping" }, [echo], ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
   assert.deepEqual(invalid, { jsonrpc: "2.0", id: 8, error: { code: -32600, message: "Invalid Request" } });
 });
+
+test("Bearer variants and Origin null never pass", async () => {
+  const env = { MCP_TOKEN: TOKEN };
+  for (const a of ["Bearer ", `bearer ${TOKEN}`, `Bearer  ${TOKEN}`, `Bearer\t${TOKEN}`, `Bearer ${TOKEN.slice(1)}`]) assert.equal((await mcpAccess(req({ authorization: a }), env)).kind, "unauthorized", a);
+  const h = new Headers(); h.append("authorization", "Bearer x"); h.append("authorization", `Bearer ${TOKEN}`);
+  assert.equal((await mcpAccess(new Request("https://ads.example/api/mcp", { method: "POST", headers: h }), env)).kind, "unauthorized");
+  assert.equal((await mcpAccess(req({ authorization: `Bearer ${TOKEN}`, origin: "null" }), env)).kind, "forbidden");
+  assert.equal((await mcpAccess(req({ authorization: `Bearer ${"t".repeat(31)}` }), { MCP_TOKEN: "t".repeat(31) })).kind, "disabled");
+});
+
+test("non-object messages and non-scalar ids are Invalid Request", async () => {
+  for (const m of ["s", 5, null, {}]) assert.equal(((await handleMessage(m, [echo], ctx)) as any).error.code, -32600); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.deepEqual(await handleMessage({ jsonrpc: "2.0", id: { x: 1 }, method: "ping" }, [echo], ctx), { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
+  assert.deepEqual(await handleMessage({ jsonrpc: "2.0", id: null, method: "ping" }, [echo], ctx), { jsonrpc: "2.0", id: null, result: {} });
+});
+
+import { MetaError } from "../lib/meta-core";
+test("tool failures expose Meta and OpenBulkAds messages but hide infrastructure errors", async () => {
+  const failing = (error: Error): McpTool => ({ ...echo, name: "f", run: async () => { throw error; } });
+  const call = async (error: Error) => ((await handleMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "f" } }, [failing(error)], ctx)) as any).result; // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal((await call(new MetaError("Meta necesita una pausa.", 429))).content[0].text, "Meta necesita una pausa.");
+  assert.equal((await call(new Error("El conjunto modelo pertenece a otra cuenta."))).content[0].text, "El conjunto modelo pertenece a otra cuenta.");
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const db = Object.assign(new Error("connect ECONNREFUSED postgres://openbulkads:secret@db:5432"), { code: "ECONNREFUSED" });
+    const hidden = await call(db);
+    assert.equal(hidden.isError, true);
+    assert.doesNotMatch(hidden.content[0].text, /secret|postgres/);
+    assert.doesNotMatch((await call(new TypeError("Cannot read properties of undefined (reading 'x')"))).content[0].text, /Cannot read/);
+  } finally {
+    console.error = original;
+  }
+});

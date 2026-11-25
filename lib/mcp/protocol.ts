@@ -1,3 +1,5 @@
+import { MetaError } from "../meta-core";
+
 // Minimal stateless MCP server over JSON-RPC 2.0: initialize, ping, tools/list, tools/call.
 // No sessions, no server-initiated messages, so one POST in gives one JSON response out.
 
@@ -17,10 +19,20 @@ type RpcId = string | number | null;
 const reply = (id: RpcId, result: unknown) => ({ jsonrpc: "2.0", id, result });
 export const rpcError = (id: RpcId, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
 
+// Meta errors and the plain Errors OpenBulkAds throws carry user-facing Spanish messages.
+// Anything else (driver, system or programming errors) may leak hosts or credentials.
+function publicMessage(e: unknown) {
+  const error = e as Error & { code?: unknown };
+  if (error instanceof MetaError || (error?.constructor === Error && typeof error.code !== "string" && error.message)) return error.message;
+  console.error("MCP tool failed", e);
+  return "Error interno de OpenBulkAds. Revisá los logs del servidor.";
+}
+
 export async function handleMessage<Ctx>(message: unknown, tools: McpTool<Ctx>[], ctx: Ctx) {
   const msg = (message && typeof message === "object" && !Array.isArray(message) ? message : {}) as Json;
   const id = typeof msg.id === "string" || typeof msg.id === "number" ? msg.id : null;
-  if (msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return rpcError(id, -32600, "Invalid Request");
+  const validId = !("id" in msg) || msg.id === null || id !== null;
+  if (msg.jsonrpc !== "2.0" || typeof msg.method !== "string" || !validId) return rpcError(id, -32600, "Invalid Request");
   // Notifications (no id) are acknowledged by the transport, never answered.
   if (!("id" in msg)) return null;
   const params = (msg.params && typeof msg.params === "object" ? msg.params : {}) as Json;
@@ -47,7 +59,7 @@ export async function handleMessage<Ctx>(message: unknown, tools: McpTool<Ctx>[]
         return reply(id, { content: [{ type: "text", text: JSON.stringify(value, null, 2) }], ...structured });
       } catch (e) {
         // Tool failures go back to the model as results so it can explain or adjust, not as protocol errors.
-        return reply(id, { content: [{ type: "text", text: (e as Error).message || "La herramienta falló." }], isError: true });
+        return reply(id, { content: [{ type: "text", text: publicMessage(e) }], isError: true });
       }
     }
     default:
