@@ -56,3 +56,16 @@ test("get_ad describes the model ad: campaign, adset, identity and copy", async 
   assert.deepEqual(result.adset, { id: "50", name: "Remera Termica - Videos", status: "ACTIVE", optimizationGoal: "OFFSITE_CONVERSIONS", destinationType: "UNDEFINED", promotedObject: { pixel_id: "9", custom_event_type: "PURCHASE" } });
   assert.deepEqual(result.model, { creativeId: "200", supported: true, reason: "", kind: "WEBSITE", page: "300", instagram: "400", copy: { message: "Todo lo que necesitás", title: "4.9/5", description: "", link: "https://shop.example/", urlTags: "", cta: "SHOP_NOW" } });
 });
+
+import { driveTools } from "../lib/mcp/tools-drive";
+test("list_drive_folder lists the folder and flags files above the media limit", async () => {
+  const cell = (id: string, label: string, size: string) => `<div class="JxSEve" aria-label="${label}" ssk='5:a:${id}-0-16'><div data-id="${id}"></div></div><div class="JxSEve" aria-label="${size}" ssk='5:b:${id}-0-1'></div>`;
+  const html = cell("1aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Remera-1.jpg Image Shared", "Size: 3.5 MB") + cell("1bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "Impermeable-Video.mp4 Video Shared", "Size: 753.1 MB") + cell("1ccccccccccccccccccccccccccccccccc", "TIENDA Shared folder", "Size not available");
+  const [listFolder] = driveTools(async () => new Response(html, { status: 200 }));
+  const result: any = await listFolder.run({ folder: "https://drive.google.com/drive/u/1/folders/1examplefolderxxxxxxxxxxxxxxxxx" }, { resolve: async () => { throw new Error("must not touch Meta"); } }); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(result.folderId, "1examplefolderxxxxxxxxxxxxxxxxx");
+  assert.deepEqual(result.files.map((f: any) => [f.name, f.type, f.size, f.tooLarge]), [["Remera-1.jpg", "image", "3.5 MB", false], ["Impermeable-Video.mp4", "video", "753.1 MB", true]]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.deepEqual(result.folders, [{ id: "1ccccccccccccccccccccccccccccccccc", name: "TIENDA" }]);
+  assert.equal(result.limitMb, 250);
+  await assert.rejects(driveTools(async () => new Response("no", { status: 403 }))[0].run({ folder: "1examplefolderxxxxxxxxxxxxxxxxx" }, { resolve: async () => { throw new Error("x"); } }), /links de cada archivo/);
+});
