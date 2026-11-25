@@ -320,3 +320,17 @@ test("placement adset names the run like the upload form (S7)", async () => {
   const r: any = await tool("plan_campaign").run(input({ placement: "adset", campaignName: undefined }), ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
   assert.equal(r.plan.runName, "Ventas - Remera Térmica · 2 anuncios");
 });
+
+test("get_run reports done for a run into an existing adset, which creates no structure jobs (D5)", async () => {
+  const id = "22222222-2222-4222-8222-222222222222";
+  const jobs = [
+    { id: "p", kind: "run-plan", status: "done", payload: { kind: "run-plan", runId: id, runName: "WA · 1 anuncio", placement: "ads", campaign: "10", adset: "20", account: "act_1", ads: [{ name: "a", runIndex: 1 }] }, state: { stage: "planned" } },
+    { id: "ja", kind: "ad", status: "done", payload: { kind: "ad", runId: id, runIndex: 1, name: "a" }, state: { stage: "done", adId: "A1" } },
+  ];
+  const { ctx, tool } = harness({ jobs });
+  const result: any = await tool("get_run").run({ runId: id }, ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(result.status, "done");
+  assert.deepEqual([result.campaignId, result.adsetId], ["10", "20"]);
+  const pending: any = await harness({ jobs: [jobs[0]] }).tool("get_run").run({ runId: id }, harness({ jobs: [jobs[0]] }).ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(pending.status, "running");
+});

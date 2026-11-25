@@ -231,7 +231,7 @@ export const runTools: McpTool<McpContext>[] = [
       const all = [...structure, ...ads];
       const active = all.some((job) => ["ready", "working", "waiting"].includes(job.status));
       const status = runError && !active ? "failed" : structure.some((job) => job.status === "failed" || job.status === "uncertain") ? "failed"
-        : all.some((job) => ["ready", "working", "waiting", "pending"].includes(job.status)) || structure.length === 0 ? "running"
+        : all.some((job) => ["ready", "working", "waiting", "pending"].includes(job.status)) || (plan.placement !== "ads" && structure.length === 0) ? "running"
         : ads.every((ad) => ad.status === "done") ? "done" : "partial";
       const act = String(plan.account || "").replace("act_", "");
       return {
