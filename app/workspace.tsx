@@ -26,6 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { plannedStructureNames, targetSetId } from "@/lib/upload-plan";
 import { mediaLimitMb } from "@/lib/media-limit";
 import { clientId } from "@/lib/client-id";
+import { runTarget } from "@/lib/run-target";
 type Item = { id: string; name: string; [k: string]: any };
 type Row = {
   nameAuto?: boolean;
@@ -419,11 +420,8 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
         const plan = selectedRun.plan?.payload;
         const accountName = accounts.find((a) => a.id === plan?.account)?.name;
         const metaAct = String(plan?.account || selectedRun.jobs[0]?.payload?.account || "").replace("act_", "");
-        const campaignJob = selectedRun.jobs.find((j) => j.state?.campaignId);
-        const campaignId = plan?.campaign || campaignJob?.state?.campaignId;
+        const { campaignId, adsetId } = runTarget(plan, selectedRun.jobs);
         const campaignName = plan?.campaignName || campaigns.find((c) => c.id === campaignId)?.name;
-        const adsetJob = selectedRun.jobs.find((j) => j.state?.adsetId);
-        const adsetId = plan?.adset || adsetJob?.state?.adsetId;
         const adsetName = plan?.adsetName || sets.find((set) => set.id === adsetId)?.name;
         const adJobs = selectedRun.jobs
           .filter((j) => j.kind !== "template" && j.kind !== "adset-copy")
