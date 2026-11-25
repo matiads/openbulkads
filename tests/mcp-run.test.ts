@@ -216,3 +216,11 @@ test("the plan signing key is derived from the server-only encryption key", () =
   assert.notEqual(planSecretFrom(key), key);
   assert.match(planSecretFrom(key)!, /^[a-f0-9]{64}$/);
 });
+
+test("a model ad without a Page is rejected at plan time, not after approval", async () => {
+  const story = { ...MODEL_AD.creative.object_story_spec } as Record<string, unknown>;
+  delete story.page_id;
+  const noPage = { ...MODEL_AD, creative: { ...MODEL_AD.creative, object_story_spec: story } };
+  const h = harness({ model: noPage });
+  await assert.rejects(h.tool("plan_campaign").run(input(), h.ctx), /no informa la Página/);
+});

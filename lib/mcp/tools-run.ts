@@ -115,6 +115,7 @@ export const runTools: McpTool<McpContext>[] = [
       if (v.campaign?.status === "ARCHIVED") throw new Error("La campaña modelo está archivada. Elegí otra.");
       const model = describeModel(v.creative || {});
       if (!model.supported) throw new Error(model.reason);
+      if (!model.page) throw new Error("El anuncio modelo no informa la Página. Elegí otro anuncio modelo.");
       const kind = campaignKind(v.adset?.destination_type || "", model);
       if (kind !== "WEBSITE") throw new Error(`Por ahora el MCP sólo arma campañas de sitio web (conversiones). El modelo es ${campaignKindLabel(kind)}: usá la UI de OpenBulkAds.`);
       validateDestinationLink(kind, input.link);

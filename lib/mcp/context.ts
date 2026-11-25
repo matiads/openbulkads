@@ -58,7 +58,7 @@ export function serverContext(): McpContext {
             if (!error) delete state.runError;
             if (error) console.error("MCP run failed", runId, error);
             await (await repositories()).jobs.update(planJob.id, user, { state: JSON.stringify(state), updated: Date.now(), expectedStatuses: ["done"] });
-          })),
+          }).catch((e) => console.error("MCP run bookkeeping failed", runId, e))),
         };
       })();
       return session;
