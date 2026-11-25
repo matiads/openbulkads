@@ -110,8 +110,9 @@ const campaignSchema = z.object({
   targeting: targetingSchema.optional(),
   sets: z.array(campaignSetSchema).min(1).max(20),
 });
-// Validates and stores one owner-scoped job. Shared by POST /api/jobs and server-side runs.
-export async function createJob(user: string, input: any) {
+// Validates one owner-scoped job without storing it: parse, Meta reads and every check.
+// Used by createJob and by MCP plans, so both reject exactly the same input.
+export async function prepareJob(user: string, input: any) {
   const call = await meta(user);
   const p: any = input.kind === "campaign" ? campaignSchema.parse(input) : input.kind === "template" ? templateSchema.parse(input) : input.kind === "adset-copy" ? adsetCopySchema.parse(input) : input.kind === "run-plan" ? runPlanSchema.parse(input) : adSchema.parse(input);
   p.account = account(p.account);
@@ -219,6 +220,11 @@ export async function createJob(user: string, input: any) {
       if (p.source === "upload" && (!p.uploadKey?.startsWith(user + "/") || !(await (await mediaStore()).head(p.uploadKey)))) throw new Error("Subí un archivo primero.");
     }
   }
+  return { payload: p, state, status: initialStatus };
+}
+// Validates and stores one owner-scoped job. Shared by POST /api/jobs and server-side runs.
+export async function createJob(user: string, input: any) {
+  const { payload: p, state, status: initialStatus } = await prepareJob(user, input);
   const canonical = JSON.stringify(p),
     identityPayload = { ...p };
   delete identityPayload.runName;
