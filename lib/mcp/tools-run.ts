@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { account, driveUrl } from "../meta-core";
-import { CREATIVE_FIELDS, CTAS, campaignKind, campaignKindLabel, describeModel, isMetaCta, validateDestinationLink } from "../model";
+import { CREATIVE_FIELDS, campaignKind, campaignKindLabel, describeModel, isMetaCta } from "../model";
 import { runTarget } from "../run-target";
 import { parseArgs } from "./tools-read";
 import { runIdFromPlan, signPlan, verifyPlan } from "./plan";
@@ -13,48 +13,69 @@ const runId = z.string().uuid("debe ser el runId que devolvió execute_plan");
 const name = z.string().trim().min(1).max(200);
 // Ad names double as structure row keys, which the run-plan schema caps at 100 characters.
 const adName = z.string().trim().min(1).max(100);
-const adItem = z.object({ name: adName, type: z.enum(["image", "video"]), drive: z.string().min(1) });
+const cta = z.string().refine(isMetaCta, "no es un botón de Meta válido");
+const copyFields = { message: z.string().max(5000), title: z.string().max(200), description: z.string().max(1000), link: z.string().max(2048), urlTags: z.string().max(2048), cta };
+const copyOverrides = z.object(copyFields).partial().shape;
+// One ad: a Drive file (type + drive) or an existing creative. Copy fields override the common copy.
+const adItem = z.object({
+  name: adName, type: z.enum(["image", "video"]).optional(), drive: z.string().min(1).optional(), creative: metaId.optional(), adset: metaId.optional(),
+  ...copyOverrides,
+}).strict().superRefine((a, ctx) => {
+  if (a.creative ? a.drive || a.type : !a.drive || !a.type) ctx.addIssue({ code: "custom", message: "cada anuncio lleva drive + type, o creative", path: a.creative ? ["creative"] : ["type"] });
+});
+// The three structures of the upload form: "Usar estructura existente" (ads), "Crear conjunto nuevo" (adset), "Crear campaña nueva" (campaign).
+const PLACEMENTS = ["ads", "adset", "campaign"] as const;
+function checkNames(p: { placement: string; campaignName?: string; adsetName?: string }, ctx: z.RefinementCtx) {
+  if (p.placement === "campaign" && !p.campaignName) ctx.addIssue({ code: "custom", message: "Crear campaña nueva necesita campaignName", path: ["campaignName"] });
+  if (p.placement !== "ads" && !p.adsetName) ctx.addIssue({ code: "custom", message: "Crear un conjunto nuevo necesita adsetName", path: ["adsetName"] });
+}
+function checkStructure(p: { placement: string; campaignName?: string; adsetName?: string; ads: { adset?: string }[] }, ctx: z.RefinementCtx) {
+  checkNames(p, ctx);
+  if (p.placement !== "ads" && p.ads.some((a) => a.adset)) ctx.addIssue({ code: "custom", message: "ads[].adset sólo vale para placement ads (estructura existente)", path: ["ads"] });
+}
 
 const planInput = z.object({
   account: z.string().regex(/^(act_)?\d+$/, "debe ser un ID de cuenta (act_123 o 123)"),
   modelAd: metaId,
-  campaignName: name,
-  adsetName: name,
-  message: z.string().max(5000),
-  title: z.string().max(200).default(""),
-  description: z.string().max(1000).default(""),
-  link: z.string().min(1),
-  urlTags: z.string().max(2048).default(""),
-  cta: z.string().refine(isMetaCta, "no es un botón de Meta válido").optional(),
+  placement: z.enum(PLACEMENTS).default("campaign"),
+  targetAdset: metaId.optional(),
+  campaignName: name.optional(),
+  adsetName: name.optional(),
+  ...copyOverrides,
   ads: z.array(adItem).min(1).max(20),
-});
+}).superRefine(checkStructure);
 // What execute_plan accepts, checked again after the signature as defense in depth.
-const planSchema = planInput.omit({ account: true, cta: true }).extend({
-  version: z.literal(1), account: z.string().regex(/^act_\d+$/), cta: z.string().refine(isMetaCta), modelCampaign: metaId, modelAdset: metaId, modelCreative: metaId,
-  page: metaId, instagram: metaId.or(z.literal("")), createdAt: z.string().datetime(), expiresAt: z.string().datetime(),
-  link: z.string().url().startsWith("https://"),
+const planAd = z.object({
+  name: adName, source: z.enum(["drive", "existing"]), type: z.enum(["image", "video"]).optional(), drive: z.string().optional(), creative: metaId.optional(), adset: metaId, ...copyFields,
 }).strict();
-type Plan = Omit<z.infer<typeof planInput>, "cta" | "account"> & {
-  version: 1; account: string; cta: string; modelCampaign: string; modelAdset: string; modelCreative: string;
-  page: string; instagram: string; createdAt: string; expiresAt: string;
-};
+const planSchema = z.object({
+  version: z.literal(2), account: z.string().regex(/^act_\d+$/), modelAd: metaId, placement: z.enum(PLACEMENTS), runName: name, campaignName: name.optional(), adsetName: name.optional(),
+  modelCampaign: metaId, modelAdset: metaId, modelCreative: metaId, page: metaId, instagram: metaId.or(z.literal("")),
+  ads: z.array(planAd).min(1).max(20), createdAt: z.string().datetime(), expiresAt: z.string().datetime(),
+}).strict().superRefine(checkNames);
+type Plan = z.infer<typeof planSchema>;
 
 function writable(session: McpSession) {
-  const { planSecret, now, createJob, listRunJobs, startRun } = session;
-  if (!planSecret || !now || !createJob || !listRunJobs || !startRun) throw new Error("El MCP no tiene habilitada la escritura en este servidor.");
-  return { planSecret, now, createJob, listRunJobs, startRun };
+  const { planSecret, now, prepareJob, createJob, listRunJobs, startRun } = session;
+  if (!planSecret || !now || !prepareJob || !createJob || !listRunJobs || !startRun) throw new Error("El MCP no tiene habilitada la escritura en este servidor.");
+  return { planSecret, now, prepareJob, createJob, listRunJobs, startRun };
 }
 
-// Same shape the upload form posts for "Crear campaña nueva" (app/workspace.tsx), so history,
-// resume and the job engine treat MCP runs exactly like UI runs.
+// Same shapes the upload form posts (app/workspace.tsx execute), so history, resume and the
+// job engine treat MCP runs exactly like UI runs. New structures come first in runIndex order.
 export function runPlanPayload(plan: Plan, id: string) {
-  const runTotal = 1 + plan.ads.length;
-  const ad = { kind: "ad", runId: id, runName: plan.campaignName, runTotal, account: plan.account, adset: plan.modelAdset, targetGroup: "single", source: "drive", page: plan.page, instagram: plan.instagram, message: plan.message, title: plan.title, description: plan.description, link: plan.link, urlTags: plan.urlTags, cta: plan.cta, model: plan.modelCreative };
+  const groups = plan.placement === "ads" ? [] : [{ key: "single", name: plan.adsetName as string, rowKeys: plan.ads.map((a) => a.name) }];
+  const runTotal = groups.length + plan.ads.length;
+  const base = { kind: "ad", runId: id, runName: plan.runName, runTotal, account: plan.account, page: plan.page, instagram: plan.instagram, model: plan.modelCreative };
+  const ads = plan.ads.map((a, i) => ({
+    ...base, runIndex: i + 1 + groups.length, name: a.name, adset: a.adset, ...(groups.length ? { targetGroup: "single" } : {}), source: a.source,
+    ...(a.source === "drive" ? { mediaType: a.type, drive: a.drive } : { creative: a.creative }),
+    message: a.message, title: a.title, description: a.description, link: a.link, urlTags: a.urlTags, cta: a.cta,
+  }));
   return {
-    kind: "run-plan", runId: id, runName: plan.campaignName, runTotal, account: plan.account, campaign: plan.modelCampaign, adset: plan.modelAdset, placement: "campaign",
-    campaignName: plan.campaignName, adsetName: plan.adsetName,
-    structureGroups: [{ key: "single", name: plan.adsetName, rowKeys: plan.ads.map((a) => a.name) }],
-    ads: plan.ads.map((a, i) => ({ ...ad, runIndex: i + 2, name: a.name, mediaType: a.type, drive: a.drive })),
+    kind: "run-plan", runId: id, runName: plan.runName, runTotal, account: plan.account, campaign: plan.modelCampaign, adset: plan.modelAdset, placement: plan.placement,
+    ...(plan.placement === "campaign" ? { campaignName: plan.campaignName } : {}), ...(plan.placement !== "ads" ? { adsetName: plan.adsetName } : {}),
+    structureGroups: groups, ads,
   };
 }
 
@@ -80,35 +101,45 @@ export async function runAndRecord(run: () => Promise<{ status: string; error?: 
 export const runTools: McpTool<McpContext>[] = [
   {
     name: "plan_campaign",
-    description: "Arma (sin crear nada) una campaña nueva copiada de un anuncio modelo: un conjunto con N anuncios de imagen/video desde links de archivo de Drive, con el mismo copy y link para todos. Devuelve planId, un resumen y el plan. Mostrale el resumen al usuario y ejecutá con execute_plan sólo si lo aprueba. Todo se crea en pausa; el presupuesto es el de la campaña modelo.",
+    description: "Arma (sin crear nada) una carga desde un anuncio modelo, igual que el formulario de OpenBulkAds y para los mismos tipos (sitio web, WhatsApp, Messenger, Instagram Direct, formulario instantáneo). placement: \"ads\" = Usar estructura existente (los anuncios van al conjunto del modelo, a targetAdset o al adset de cada anuncio); \"adset\" = Crear conjunto nuevo (copia del conjunto modelo, adsetName); \"campaign\" = Crear campaña nueva (copia de la campaña modelo con un conjunto, campaignName + adsetName). Cada anuncio es un archivo de Drive (type + drive) o un creativo existente (creative). El copy se hereda del modelo y se puede pisar en común o por anuncio. Cada anuncio pasa por las mismas validaciones que la UI. Devuelve planId, un resumen y el plan: mostrale el resumen al usuario y ejecutá con execute_plan sólo si lo aprueba. Todo se crea en pausa.",
     inputSchema: {
       type: "object",
       properties: {
         account: { type: "string", description: "Cuenta, por ejemplo act_900000000000001" },
         modelAd: { type: "string", description: "ID del anuncio modelo (ver get_ad)" },
-        campaignName: { type: "string" },
-        adsetName: { type: "string" },
-        message: { type: "string", description: "Texto principal, igual para todos los anuncios" },
+        placement: { type: "string", enum: ["ads", "adset", "campaign"], description: "Estructura; por defecto campaign" },
+        targetAdset: { type: "string", description: "Sólo placement ads: conjunto destino (por defecto el del modelo)" },
+        campaignName: { type: "string", description: "Requerido con placement campaign" },
+        adsetName: { type: "string", description: "Requerido con placement adset o campaign" },
+        message: { type: "string", description: "Texto principal común; por defecto el del modelo" },
         title: { type: "string" },
         description: { type: "string" },
-        link: { type: "string", description: "Enlace de destino HTTPS" },
-        urlTags: { type: "string", description: "Parámetros de URL opcionales (utm_...)" },
-        cta: { type: "string", description: "Botón; por defecto el del anuncio modelo" },
+        link: { type: "string", description: "Enlace de destino común; por defecto el del modelo" },
+        urlTags: { type: "string", description: "Parámetros de URL (utm_...)" },
+        cta: { type: "string", description: "Botón común; por defecto el del modelo" },
         ads: {
           type: "array", minItems: 1, maxItems: 20,
-          items: { type: "object", properties: { name: { type: "string" }, type: { type: "string", enum: ["image", "video"] }, drive: { type: "string", description: "Link de archivo de Drive (list_drive_folder)" } }, required: ["name", "type", "drive"], additionalProperties: false },
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" }, type: { type: "string", enum: ["image", "video"] }, drive: { type: "string", description: "Link de archivo de Drive (list_drive_folder)" },
+              creative: { type: "string", description: "ID de un creativo existente, en lugar de drive" }, adset: { type: "string", description: "Sólo placement ads: conjunto de este anuncio" },
+              message: { type: "string" }, title: { type: "string" }, description: { type: "string" }, link: { type: "string" }, urlTags: { type: "string" }, cta: { type: "string" },
+            },
+            required: ["name"], additionalProperties: false,
+          },
         },
       },
-      required: ["account", "modelAd", "campaignName", "adsetName", "message", "link", "ads"],
+      required: ["account", "modelAd", "ads"],
       additionalProperties: false,
     },
     async run(args, ctx) {
       const input = parseArgs(planInput, args);
       const session = await ctx.resolve();
-      const { planSecret, now } = writable(session);
+      const { planSecret, now, prepareJob } = writable(session);
       const names = input.ads.map((a) => a.name);
       if (new Set(names).size !== names.length) throw new Error("Los nombres de los anuncios deben ser distintos.");
-      for (const a of input.ads) driveUrl(a.drive);
+      for (const a of input.ads) if (a.drive) driveUrl(a.drive);
       const v = await session.call(input.modelAd, { fields: `id,name,account_id,campaign{id,name,objective,status,daily_budget,lifetime_budget},adset{id,name,destination_type},creative{${CREATIVE_FIELDS}}` });
       const target = account(input.account);
       if (account(v.account_id) !== target) throw new Error("El anuncio modelo pertenece a otra cuenta.");
@@ -116,26 +147,41 @@ export const runTools: McpTool<McpContext>[] = [
       const model = describeModel(v.creative || {});
       if (!model.supported) throw new Error(model.reason);
       if (!model.page) throw new Error("El anuncio modelo no informa la Página. Elegí otro anuncio modelo.");
-      const kind = campaignKind(v.adset?.destination_type || "", model);
-      if (kind !== "WEBSITE") throw new Error(`Por ahora el MCP sólo arma campañas de sitio web (conversiones). El modelo es ${campaignKindLabel(kind)}: usá la UI de OpenBulkAds.`);
-      validateDestinationLink(kind, input.link);
-      const cta = input.cta || model.copy.cta;
-      if (cta !== model.copy.cta && !(CTAS as readonly string[]).includes(cta)) throw new Error("Parámetros inválidos: cta debe ser el del anuncio modelo o un botón compatible de OpenBulkAds.");
+      const common = { message: model.copy.message, title: model.copy.title, description: model.copy.description, link: model.copy.link, urlTags: model.copy.urlTags, cta: model.copy.cta };
+      for (const k of Object.keys(common) as (keyof typeof common)[]) if (input[k] !== undefined) common[k] = input[k] as string;
       const created = now();
       const plan: Plan = {
-        version: 1, account: target, modelCampaign: v.campaign.id, modelAdset: v.adset.id, modelCreative: model.creativeId, page: model.page, instagram: model.instagram,
-        campaignName: input.campaignName, adsetName: input.adsetName, message: input.message, title: input.title, description: input.description, link: input.link, urlTags: input.urlTags, cta,
-        modelAd: input.modelAd, ads: input.ads, createdAt: new Date(created).toISOString(), expiresAt: new Date(created + PLAN_TTL_MS).toISOString(),
+        version: 2, account: target, modelAd: input.modelAd, placement: input.placement,
+        runName: input.placement === "campaign" ? input.campaignName! : input.placement === "adset" ? input.adsetName! : `${v.campaign.name} · ${input.ads.length} anuncio${input.ads.length === 1 ? "" : "s"}`,
+        ...(input.placement === "campaign" ? { campaignName: input.campaignName } : {}), ...(input.placement !== "ads" ? { adsetName: input.adsetName } : {}),
+        modelCampaign: v.campaign.id, modelAdset: v.adset.id, modelCreative: model.creativeId, page: model.page, instagram: model.instagram,
+        ads: input.ads.map((a) => ({
+          name: a.name, source: a.creative ? "existing" as const : "drive" as const, ...(a.creative ? { creative: a.creative } : { type: a.type, drive: a.drive }),
+          // A new adset is a copy of the model adset (same destination and identity), so ads are validated against it.
+          adset: input.placement === "ads" ? a.adset || input.targetAdset || v.adset.id : v.adset.id,
+          message: a.message ?? common.message, title: a.title ?? common.title, description: a.description ?? common.description, link: a.link ?? common.link, urlTags: a.urlTags ?? common.urlTags, cta: a.cta ?? common.cta,
+        })),
+        createdAt: new Date(created).toISOString(), expiresAt: new Date(created + PLAN_TTL_MS).toISOString(),
       };
+      const parsed = planSchema.safeParse(plan);
+      if (!parsed.success) throw new Error(`Parámetros inválidos: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+      // The same checks a UI load runs (destination, CTA, WhatsApp number, IG identity, lead form, Drive link), job by job, without storing anything.
+      const payload = runPlanPayload(plan, "00000000-0000-4000-8000-000000000000");
+      await prepareJob({ ...payload, ads: payload.ads });
+      for (const ad of payload.ads) await prepareJob(ad);
+      const kind = campaignKind(v.adset?.destination_type || "", model);
       const budget = v.campaign.daily_budget ? { dailyBudget: Number(v.campaign.daily_budget) / 100 } : v.campaign.lifetime_budget ? { lifetimeBudget: Number(v.campaign.lifetime_budget) / 100 } : { adsetBudgets: true };
       return {
         planId: signPlan(planSecret, session.user, plan),
         summary: {
           account: target,
           model: { campaign: v.campaign.name, adset: v.adset.name, ad: v.name },
-          newCampaign: plan.campaignName, newAdset: plan.adsetName, budget, status: "PAUSED",
-          images: input.ads.filter((a) => a.type === "image").length, videos: input.ads.filter((a) => a.type === "video").length,
-          cta, link: plan.link, identity: { page: plan.page, instagram: plan.instagram },
+          placement: plan.placement, kind: campaignKindLabel(kind),
+          ...(plan.placement === "campaign" ? { newCampaign: plan.campaignName, budget } : {}), ...(plan.placement !== "ads" ? { newAdset: plan.adsetName } : {}),
+          status: "PAUSED",
+          images: plan.ads.filter((a) => a.type === "image").length, videos: plan.ads.filter((a) => a.type === "video").length, existing: plan.ads.filter((a) => a.source === "existing").length,
+          cta: common.cta, link: common.link, identity: { page: plan.page, instagram: plan.instagram },
+          ads: plan.ads.map((a) => ({ name: a.name, source: a.source, ...(a.type ? { type: a.type } : {}), adset: plan.placement === "ads" ? a.adset : "nuevo", cta: a.cta, link: a.link })),
         },
         plan,
       };
@@ -154,7 +200,7 @@ export const runTools: McpTool<McpContext>[] = [
       const id = runIdFromPlan(String(args.planId));
       await createJob(runPlanPayload(plan, id));
       startRun(id);
-      return { runId: id, status: "started", name: plan.campaignName };
+      return { runId: id, status: "started", name: plan.runName };
     },
   },
   {

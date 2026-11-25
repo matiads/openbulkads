@@ -54,3 +54,20 @@ test('prepareJob and createJob reject a run-plan the same way and store nothing'
   await assert.rejects(mod.createJob('alice', { kind: 'run-plan', account: 'act_1' }));
   assert.deepEqual(stored, []);
 });
+
+test('prepareJob returns exactly what createJob stores', async () => {
+  const stored = setup() as { payload: string; state: string; status: string }[];
+  const prepared = await mod.prepareJob('alice', ad('WHATSAPP_MESSAGE'));
+  await mod.createJob('alice', ad('WHATSAPP_MESSAGE'));
+  assert.equal(stored[0].payload, JSON.stringify(prepared.payload));
+  assert.equal(stored[0].state, JSON.stringify(prepared.state));
+  assert.equal(stored[0].status, prepared.status);
+});
+
+test('prepareJob and createJob reject with the same message', async () => {
+  const stored = setup();
+  const bad = { ...ad('WHATSAPP_MESSAGE'), creative: undefined };
+  await assert.rejects(mod.prepareJob('alice', bad), /^Error: Seleccioná un creativo existente\.$/);
+  await assert.rejects(mod.createJob('alice', bad), /^Error: Seleccioná un creativo existente\.$/);
+  assert.deepEqual(stored, []);
+});

@@ -12,6 +12,8 @@ export type McpSession = {
   // Write side (plan/execute/run tools). Optional so read-only sessions stay minimal.
   planSecret?: string;
   now?(): number;
+  // Runs every createJob check without storing a job (plan time).
+  prepareJob?(payload: unknown): Promise<{ payload: unknown; state: unknown; status: string }>;
   createJob?(payload: unknown): Promise<JobView>;
   listRunJobs?(runId: string): Promise<RunJob[]>;
   startRun?(runId: string): void;
@@ -38,7 +40,7 @@ export function serverContext(): McpContext {
   return {
     resolve() {
       session ||= (async () => {
-        const [{ meta, runtime }, { settings, selectedAccounts }, { createJob }, { executeRun, listRunJobs }, { after }, { repositories }, { runAndRecord }] = await Promise.all([
+        const [{ meta, runtime }, { settings, selectedAccounts }, { createJob, prepareJob }, { executeRun, listRunJobs }, { after }, { repositories }, { runAndRecord }] = await Promise.all([
           import("../server"), import("../settings"), import("../job-create"), import("../run-executor"), import("next/server"), import("../repositories"), import("./tools-run"),
         ]);
         const user = await ownerFromEnv();
@@ -48,6 +50,7 @@ export function serverContext(): McpContext {
           selectedAccounts: async () => selectedAccounts((await settings(user)).selected_accounts),
           planSecret: planSecretFrom(runtime.TOKEN_ENCRYPTION_KEY),
           now: () => Date.now(),
+          prepareJob: (payload) => prepareJob(user, payload),
           createJob: (payload) => createJob(user, payload),
           listRunJobs: (runId) => listRunJobs(user, runId),
           // Runs continue after the MCP response; claims keep a browser resume from double-writing.

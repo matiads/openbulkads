@@ -1,6 +1,6 @@
 # Servidor MCP: lanzar campañas con lenguaje natural
 
-OpenBulkAds expone un servidor [MCP](https://modelcontextprotocol.io) en `/api/mcp`. Con él, un agente (Claude Code, Claude Desktop, Cursor u otro cliente MCP) puede hacer lo mismo que hacés en la pantalla de carga: leer un anuncio modelo, listar los creativos de una carpeta de Drive, armar una campaña nueva y crearla **en pausa**.
+OpenBulkAds expone un servidor [MCP](https://modelcontextprotocol.io) en `/api/mcp`. Con él, un agente (Claude Code, Claude Desktop, Cursor u otro cliente MCP) puede hacer lo mismo que hacés en la pantalla de carga: leer un anuncio modelo, listar los creativos de una carpeta de Drive, armar una carga (anuncios en un conjunto existente, un conjunto nuevo o una campaña nueva) y crearla **en pausa**.
 
 > El agente propone y vos aprobás. Nada se crea sin un plan que hayas visto, y nada se activa: activar sigue siendo tuyo, en Ads Manager.
 
@@ -8,7 +8,7 @@ OpenBulkAds expone un servidor [MCP](https://modelcontextprotocol.io) en `/api/m
 
 1. Le pedís al agente algo como: *"Subí lo de esta carpeta de Drive a Demo Store, una campaña por producto, copiando el anuncio 900000000000007, con este copy y link a la home"*.
 2. El agente usa las herramientas de lectura (`get_ad`, `list_drive_folder`) y arma un plan con `plan_campaign`. **No crea nada.**
-3. Te muestra el resumen: campaña y conjunto nuevos, presupuesto heredado del modelo, cantidad de imágenes y videos, copy, link y botón.
+3. Te muestra el resumen: estructura (conjunto existente, conjunto nuevo o campaña nueva), tipo de campaña, presupuesto heredado del modelo, cantidad de imágenes, videos y creativos existentes, y el link y botón de cada anuncio.
 4. Si lo aprobás, ejecuta `execute_plan`. La carga corre en el servidor (aunque cierres el chat) y queda en el **Historial** como cualquier carga de la UI.
 5. Sigue el avance con `get_run` y, si algo quedó pendiente, lo retoma con `retry_run`.
 
@@ -59,7 +59,7 @@ El servidor es *stateless*: responde JSON a cada `POST` y no abre un stream con 
 | `list_ads` | Anuncios de una campaña con su conjunto, para elegir el modelo. | No |
 | `get_ad` | Describe un anuncio modelo: campaña, conjunto, conversión, Página/Instagram y copy. | No |
 | `list_drive_folder` | Imágenes y videos de una carpeta **pública** de Drive, con su link de archivo y tamaño. Marca los que superan el límite de OpenBulkAds. | No |
-| `plan_campaign` | Arma el plan de una campaña nueva copiada del modelo (un conjunto, hasta 20 anuncios) y devuelve un `planId`. | No |
+| `plan_campaign` | Arma el plan de una carga desde un anuncio modelo (hasta 20 anuncios) y devuelve un `planId`. `placement`: `ads` (estructura existente), `adset` (conjunto nuevo, `adsetName`) o `campaign` (campaña nueva, `campaignName` + `adsetName`). Cada anuncio es un archivo de Drive (`type` + `drive`) o un creativo existente (`creative`); el copy se hereda del modelo y se puede cambiar en común o por anuncio. | No |
 | `execute_plan` | Crea en pausa el plan aprobado. Exige el `planId` y el plan exactos. | Sí, en pausa |
 | `get_run` | Estado de una carga: campaña y conjunto creados y cada anuncio. | No |
 | `retry_run` | Retoma una carga: sigue lo pendiente y reintenta sólo lo que no puede duplicar objetos (por ejemplo, una descarga de Drive que falló). | Sí, en pausa |
@@ -75,7 +75,7 @@ No hay herramientas para activar, borrar ni editar objetos existentes.
 
 ## Límites actuales
 
-- `plan_campaign` sólo arma campañas de **sitio web / conversiones**, copiando la campaña del anuncio modelo con un conjunto. Para WhatsApp, Messenger, Instagram Direct o formularios usá la UI.
+- `plan_campaign` cubre sitio web, WhatsApp, Messenger, Instagram Direct y formularios instantáneos, con las mismas validaciones que la UI (botón, número de WhatsApp, identidad de Instagram, formulario). Todavía no cubre el modo "Crear campaña y conjuntos" (varios conjuntos con presupuesto y segmentación propios) ni archivos subidos desde la computadora: para eso usá la UI.
 - `list_drive_folder` lee la página pública de la carpeta (no usa la API de Google). La carpeta tiene que estar compartida como "Cualquier persona con el enlace" y no recorre subcarpetas. Si no se puede leer, el agente te pide los links de cada archivo.
 - Los archivos tienen que pesar menos que el límite de OpenBulkAds (`NEXT_PUBLIC_MEDIA_LIMIT_MB`, 250 MB por defecto). Comprimí los videos más pesados antes de cargarlos.
 - Todo el MCP actúa como un único usuario (`MCP_OWNER_EMAIL`).

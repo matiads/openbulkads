@@ -26,8 +26,9 @@ const input = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function harness(options: { model?: any; now?: number; jobs?: any[] } = {}) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function harness(options: { model?: any; now?: number; jobs?: any[]; reject?: (payload: any) => string | undefined } = {}) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const created: any[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const prepared: any[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
   const started: string[] = [];
   const jobs = options.jobs || [];
   const session: McpSession = {
@@ -39,13 +40,14 @@ function harness(options: { model?: any; now?: number; jobs?: any[] } = {}) { //
     selectedAccounts: async () => null,
     planSecret: SECRET,
     now: () => options.now ?? Date.parse("2026-10-30T12:00:00Z"),
+    prepareJob: async (payload) => { prepared.push(payload); const error = options.reject?.(payload); if (error) throw new Error(error); return { payload, state: {}, status: "ready" }; },
     createJob: async (payload) => { created.push(payload); return { id: "plan-job", status: "done", state: { stage: "planned" } }; },
     listRunJobs: async (runId) => jobs.filter((j) => j.payload.runId === runId),
     startRun: (runId) => { started.push(runId); },
   };
   const ctx: McpContext = { resolve: async () => session };
   const tool = (name: string) => runTools.find((t) => t.name === name)!;
-  return { ctx, created, started, tool, session };
+  return { ctx, created, prepared, started, tool, session };
 }
 
 test("plan_campaign previews a new campaign copied from the model ad and creates nothing", async () => {
@@ -56,17 +58,24 @@ test("plan_campaign previews a new campaign copied from the model ad and creates
   assert.deepEqual(result.summary, {
     account: "act_900000000000001",
     model: { campaign: "Ventas - Remera Térmica", adset: "Remera Termica - Videos", ad: "20260417 - PAUTA - REMERA TERMICA" },
+    placement: "campaign",
+    kind: "Sitio web / conversiones",
     newCampaign: "Cyber Demo - Sample Shirt",
     newAdset: "Sample Shirt",
     budget: { dailyBudget: 10000 },
     status: "PAUSED",
     images: 1,
     videos: 1,
+    existing: 0,
     cta: "SHOP_NOW",
     link: "https://shop.example/",
     identity: { page: "900000000000002", instagram: "900000000000014" },
+    ads: [
+      { name: "Demo Sale - Sample Shirt-1", source: "drive", type: "image", adset: "nuevo", cta: "SHOP_NOW", link: "https://shop.example/" },
+      { name: "Demo Sale-Sample Shirt-Video", source: "drive", type: "video", adset: "nuevo", cta: "SHOP_NOW", link: "https://shop.example/" },
+    ],
   });
-  assert.equal(result.plan.message, MESSAGE);
+  assert.equal(result.plan.ads[0].message, MESSAGE);
   assert.deepEqual(result.plan.ads.map((a: any) => [a.name, a.type]), [["Demo Sale - Sample Shirt-1", "image"], ["Demo Sale-Sample Shirt-Video", "video"]]); // eslint-disable-line @typescript-eslint/no-explicit-any
   assert.equal(result.plan.expiresAt, "2026-10-31T12:00:00.000Z");
 });
@@ -78,13 +87,70 @@ test("plan_campaign rejects what the upload form would reject", async () => {
   await assert.rejects(plan.run(input({ ads: many }), ctx), /ads/);
   await assert.rejects(plan.run(input({ ads: [input().ads[0], input().ads[0]] }), ctx), /nombres de los anuncios/);
   await assert.rejects(plan.run(input({ ads: [{ name: "x", type: "image", drive: "https://example.com/x.jpg" }] }), ctx), /drive.google.com/);
-  await assert.rejects(plan.run(input({ link: "http://shop.example/" }), ctx), /HTTPS/);
-  await assert.rejects(plan.run(input({ cta: "NOT_A_CTA" }), ctx), /cta/);
+  await assert.rejects(plan.run(input({ cta: "not a cta" }), ctx), /cta/);
   await assert.rejects(plan.run(input({ account: "act_999" }), ctx), /otra cuenta/);
   const carousel = { ...MODEL_AD, creative: { ...MODEL_AD.creative, asset_feed_spec: { images: [] } } };
   await assert.rejects(harness({ model: carousel }).tool("plan_campaign").run(input(), harness({ model: carousel }).ctx), /carrusel/);
-  const whatsapp = { ...MODEL_AD, adset: { ...MODEL_AD.adset, destination_type: "WHATSAPP" } };
-  await assert.rejects(harness({ model: whatsapp }).tool("plan_campaign").run(input(), harness({ model: whatsapp }).ctx), /sitio web/);
+});
+
+const WA_MODEL = {
+  ...MODEL_AD,
+  campaign: { ...MODEL_AD.campaign, name: "WhatsApp - Portabilidad" },
+  adset: { id: "900000000000005", name: "ADV", destination_type: "WHATSAPP" },
+  creative: { id: "900000000000013", name: "c", account_id: "900000000000001", object_story_spec: { page_id: "900000000000002", link_data: { message: "Pasate a Claro", name: "✅ Planes desde $30.949 al mes", link: "https://api.whatsapp.com/send", call_to_action: { type: "WHATSAPP_MESSAGE", value: { app_destination: "WHATSAPP" } } } } },
+};
+const DRIVE = "https://drive.google.com/file/d/1exampleimagexxxxxxxxxxxxxxxxxx/view";
+
+test("plan_campaign validates every ad through prepareJob and rejects with its error, creating nothing (S7)", async () => {
+  const h = harness({ model: WA_MODEL, reject: (p) => (p.kind === "ad" && p.cta !== "WHATSAPP_MESSAGE" ? "WhatsApp requiere el botón Enviar mensaje por WhatsApp del anuncio base." : undefined) });
+  await assert.rejects(h.tool("plan_campaign").run({ account: "act_900000000000001", modelAd: WA_MODEL.id, placement: "ads", cta: "SHOP_NOW", ads: [{ name: "story_claro_porta", type: "image", drive: DRIVE }] }, h.ctx), /WhatsApp requiere el botón/);
+  assert.equal(h.created.length, 0);
+  assert.equal(h.started.length, 0);
+});
+
+test("plan_campaign loads WhatsApp ads into the model's existing adset with the model copy by default (S7)", async () => {
+  const h = harness({ model: WA_MODEL });
+  const preview: any = await h.tool("plan_campaign").run({ account: "act_900000000000001", modelAd: WA_MODEL.id, placement: "ads", ads: [{ name: "story_claro_porta", type: "image", drive: DRIVE }, { name: "feed_claro_porta", creative: "777" }] }, h.ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(preview.summary.kind, "WhatsApp");
+  assert.equal(preview.summary.placement, "ads");
+  assert.equal(preview.summary.existing, 1);
+  assert.equal(preview.summary.newCampaign, undefined);
+  assert.deepEqual(h.prepared.map((p) => [p.kind, p.adset, p.source, p.cta]), [["run-plan", "900000000000005", undefined, undefined], ["ad", "900000000000005", "drive", "WHATSAPP_MESSAGE"], ["ad", "900000000000005", "existing", "WHATSAPP_MESSAGE"]]);
+  await h.tool("execute_plan").run({ planId: preview.planId, plan: preview.plan }, h.ctx);
+  const run = h.created[0];
+  const ad = { kind: "ad", runId: run.runId, runName: "WhatsApp - Portabilidad · 2 anuncios", runTotal: 2, account: "act_900000000000001", adset: "900000000000005", page: "900000000000002", instagram: "", message: "Pasate a Claro", title: "✅ Planes desde $30.949 al mes", description: "", link: "https://api.whatsapp.com/send", urlTags: "", cta: "WHATSAPP_MESSAGE", model: "900000000000013" };
+  assert.deepEqual(run, {
+    kind: "run-plan", runId: run.runId, runName: "WhatsApp - Portabilidad · 2 anuncios", runTotal: 2, account: "act_900000000000001",
+    campaign: "900000000000008", adset: "900000000000005", placement: "ads", structureGroups: [],
+    ads: [
+      { ...ad, runIndex: 1, name: "story_claro_porta", source: "drive", mediaType: "image", drive: DRIVE },
+      { ...ad, runIndex: 2, name: "feed_claro_porta", source: "existing", creative: "777" },
+    ],
+  });
+});
+
+test("plan_campaign copies the model adset for a new adset and honors per-ad copy (S7)", async () => {
+  const h = harness({ model: WA_MODEL });
+  const preview: any = await h.tool("plan_campaign").run({ account: "act_900000000000001", modelAd: WA_MODEL.id, placement: "adset", adsetName: "ADV 2", ads: [{ name: "a", type: "video", drive: DRIVE, message: "Otro texto", title: "Otro título" }] }, h.ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.equal(preview.summary.newAdset, "ADV 2");
+  await h.tool("execute_plan").run({ planId: preview.planId, plan: preview.plan }, h.ctx);
+  const run = h.created[0];
+  assert.equal(run.placement, "adset");
+  assert.equal(run.adsetName, "ADV 2");
+  assert.equal(run.campaignName, undefined);
+  assert.equal(run.runName, "ADV 2");
+  assert.deepEqual(run.structureGroups, [{ key: "single", name: "ADV 2", rowKeys: ["a"] }]);
+  assert.deepEqual([run.ads[0].runIndex, run.ads[0].targetGroup, run.ads[0].adset, run.ads[0].message, run.ads[0].title], [2, "single", "900000000000005", "Otro texto", "Otro título"]);
+});
+
+test("plan_campaign requires the names each structure creates and target adsets only for existing structures", async () => {
+  const h = harness({ model: WA_MODEL });
+  const base = { account: "act_900000000000001", modelAd: WA_MODEL.id, ads: [{ name: "a", type: "image", drive: DRIVE }] };
+  await assert.rejects(h.tool("plan_campaign").run({ ...base, placement: "campaign", adsetName: "x" }, h.ctx), /campaignName/);
+  await assert.rejects(h.tool("plan_campaign").run({ ...base, placement: "adset" }, h.ctx), /adsetName/);
+  await assert.rejects(h.tool("plan_campaign").run({ ...base, placement: "adset", adsetName: "x", ads: [{ name: "a", type: "image", drive: DRIVE, adset: "5" }] }, h.ctx), /adset/);
+  await assert.rejects(h.tool("plan_campaign").run({ ...base, placement: "ads", ads: [{ name: "a", drive: DRIVE }] }, h.ctx), /type/);
+  assert.equal(h.created.length, 0);
 });
 
 test("execute_plan creates the run exactly like the upload form and starts it on the server", async () => {
