@@ -27,8 +27,18 @@ import { plannedStructureNames, targetSetId } from "@/lib/upload-plan";
 import { mediaLimitMb } from "@/lib/media-limit";
 import { clientId } from "@/lib/client-id";
 import { runTarget } from "@/lib/run-target";
+import { INSTAGRAM_WEB_CTAS, supportsInstagramWebDestination } from "@/lib/instagram-post";
 type Item = { id: string; name: string; [k: string]: any };
+type InstagramPost = { permalink?: string; id: string; caption?: string; type?: string; thumbnail?: string };
+type InstagramPostPage = { instagram: string; username?: string; posts: InstagramPost[]; after?: string };
+
+const usesUploadedMedia = (source: string) => source === "drive" || source === "upload";
+
 type Row = {
+  instagramReference?: string;
+  instagramCta?: string;
+  instagramLink?: string;
+  instagramPost?: { post: InstagramPost; page: string; instagram: string; account: string };
   nameAuto?: boolean;
   resolvedDrive?: string;
   useCommon: boolean;
@@ -301,6 +311,10 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     [ads, setAds] = useState<Item[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null),
     [historyFilter, setHistoryFilter] = useState<"all" | "done" | "failed" | "review">("all");
+  const [instagramPageInput, setInstagramPageInput] = useState("");
+  const [instagramFeed, setInstagramFeed] = useState<(InstagramPostPage & { key: string }) | null>(null);
+  const [instagramPending, setInstagramPending] = useState(false);
+  const [instagramError, setInstagramError] = useState<{ key: string; message: string } | null>(null);
   const [account, setAccount] = useState(""),
     [campaign, setCampaign] = useState(""),
     [adset, setAdset] = useState(""),
@@ -906,6 +920,57 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
   function removeRow(key: string) {
     setRows((prev) => prev.filter((r) => r.key !== key));
   }
+  const instagramPage = instagramPageInput.trim() || selectedSet?.promoted_object?.page_id || page;
+  const instagramFeedKey = `${account}:${instagramPage}`;
+  const currentInstagramFeed = instagramFeed?.key === instagramFeedKey ? instagramFeed : null;
+  function instagramDestination(row: Row, index: number) {
+    return placement === "ads"
+      ? sets.find((set) => set.id === targetAdsetForRow(row, index))?.destination_type
+      : selectedSet?.destination_type;
+  }
+  const canUseInstagramPost = (row: Row) => row.instagramPost?.account === account && row.instagramPost?.page === instagramPage;
+
+  async function findInstagramPost(row: Row) {
+    const key = instagramFeedKey;
+    setInstagramPending(true);
+    setInstagramError(null);
+    try {
+      const params = new URLSearchParams({ page: instagramPage, reference: row.instagramReference || "" });
+      const result: InstagramPostPage = await api(`instagram-posts?${params}`);
+      const post = result.posts[0];
+      if (!post) throw new Error("No se encontró la publicación.");
+      update(row.key, {
+        instagramPost: { post, page: instagramPage, instagram: result.instagram, account },
+        ...(row.nameAuto ? { name: post.caption?.trim().slice(0, 200) || `Instagram ${post.id}` } : {}),
+      });
+    } catch (error) {
+      setInstagramError({ key, message: error instanceof Error ? error.message : "No se encontró la publicación." });
+    } finally {
+      setInstagramPending(false);
+    }
+  }
+
+  async function loadInstagramPosts(after?: string) {
+    const key = instagramFeedKey;
+    const params = new URLSearchParams({ page: instagramPage, ...(after ? { after } : {}) });
+    setInstagramPending(true);
+    setInstagramError(null);
+    try {
+      const result: InstagramPostPage = await api(`instagram-posts?${params}`);
+      setInstagramFeed((previous) => ({
+        ...result,
+        key,
+        posts: after && previous?.key === key && previous.instagram === result.instagram
+          ? [...new Map([...previous.posts, ...result.posts].map((post) => [post.id, post])).values()]
+          : result.posts,
+      }));
+    } catch (error) {
+      setInstagramError({ key, message: error instanceof Error ? error.message : "No se pudieron cargar las publicaciones." });
+    } finally {
+      setInstagramPending(false);
+    }
+  }
+
   function chooseBaseAd(item: Item) {
     if (!item.creative?.id) return;
     setBaseAdId(item.id);
@@ -1237,6 +1302,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
         const plannedAds = rows.map((row, i) => {
           const copy = resolveCopy(row, common);
           const targetGroup = placementGroupForRow(row)?.key;
+          const post = row.source === "instagram-post" ? row.instagramPost : undefined;
           return {
             kind: "ad",
             runId,
@@ -1249,13 +1315,21 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
             name: row.name,
             source: row.source,
             creative: row.source === "existing" ? row.creative : undefined,
-            mediaType: row.mediaType,
-            drive: row.drive,
-            uploadKey: row.uploadKey,
-            page: page || undefined,
-            instagram,
-            ...copy,
-            model: modelInfo?.supported ? model : undefined,
+            ...(post ? {
+              page: post.page,
+              instagram: post.instagram,
+              instagramMedia: post.post.id,
+              cta: row.instagramCta || "LEARN_MORE",
+              link: row.instagramLink?.trim(),
+            } : {
+              mediaType: row.mediaType,
+              drive: row.drive,
+              uploadKey: row.uploadKey,
+              page: page || undefined,
+              instagram,
+              ...copy,
+              model: modelInfo?.supported ? model : undefined,
+            }),
           };
         });
         await api("jobs", { method: "POST", body: JSON.stringify({ kind: "run-plan", runId, runName, runTotal, account, campaign, adset, placement, ...plannedStructureNames(placement, { campaignName: placementCampaignName, adsetName: placementAdsetName }), structureGroups, ads: plannedAds }) });
@@ -1453,7 +1527,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
   const budgetLifetime = build.cbo ? build.budgetType === "lifetime" : build.adBudgetType === "lifetime";
   const scheduleOk = !budgetLifetime || Boolean(build.endTime && (!build.startTime || new Date(build.endTime) > new Date(build.startTime)));
   const bidOk = build.bidStrategy === "LOWEST_COST_WITHOUT_CAP" || moneyMinor(build.bidAmount) > 0;
-  const valid = connected && !modelLoading && account && (mode === "campaign" ? Boolean(build.name.trim() && modelAdset && modelObjective && !structureError && groups.length > 0 && rows.length > 0 && rows.every((r) => r.name.trim()) && budgetOk && bidOk && scheduleOk) : mode === "template" ? Boolean(campaign && newName.trim() && templateSets.length > 0 && templateSets.length <= 20) : Boolean(campaign && adset && model && (placement !== "campaign" || placementCampaignName.trim()) && (placement === "ads" || ((newSetStructure !== "single" || placementAdsetName.trim()) && !placementStructureError && placementGroups.length)) && rows.length > 0 && rows.every((r, i) => r.name.trim() && targetAdsetForRow(r, i) && (r.source === "existing" ? r.creative : modelInfo?.supported && (r.source === "drive" ? r.drive : r.uploadKey) && page && (selectedSet?.destination_type !== "WEBSITE" || resolveCopy(r, common).link) && !r.uploadError))));
+  const valid = connected && !modelLoading && account && (mode === "campaign" ? Boolean(build.name.trim() && modelAdset && modelObjective && !structureError && groups.length > 0 && rows.length > 0 && rows.every((r) => r.name.trim()) && budgetOk && bidOk && scheduleOk) : mode === "template" ? Boolean(campaign && newName.trim() && templateSets.length > 0 && templateSets.length <= 20) : Boolean(campaign && adset && (model || rows.every((row) => row.source === "instagram-post")) && (placement !== "campaign" || placementCampaignName.trim()) && (placement === "ads" || ((newSetStructure !== "single" || placementAdsetName.trim()) && !placementStructureError && placementGroups.length)) && rows.length > 0 && rows.every((r, i) => r.name.trim() && targetAdsetForRow(r, i) && (r.source === "existing" ? r.creative : r.source === "instagram-post" ? canUseInstagramPost(r) && r.instagramLink?.trim() && supportsInstagramWebDestination(instagramDestination(r, i)) : modelInfo?.supported && (r.source === "drive" ? r.drive : r.uploadKey) && page && (selectedSet?.destination_type !== "WEBSITE" || resolveCopy(r, common).link) && !r.uploadError))));
   const selectFeature = (nextMode: "existing" | "template" | "campaign") => {
     if (busy) return;
     setMode(nextMode);
@@ -2030,7 +2104,25 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                     </label>
                   </div>
                 </div>
-                {rows.some((r) => r.source !== "existing") && (
+                {mode === "existing" && rows.some((r) => r.source === "instagram-post") && (
+                  <div className="identity">
+                    <strong>Publicaciones de Instagram</strong>
+                    <label className="field">
+                      <span>ID de la Página de Facebook vinculada</span>
+                      <input value={instagramPageInput} placeholder={instagramPage || "Ej. 123456789"} onChange={(event) => setInstagramPageInput(event.target.value)} disabled={busy || instagramPending} inputMode="numeric" />
+                    </label>
+                    <button type="button" className="secondary-button" onClick={() => loadInstagramPosts()} disabled={busy || instagramPending || !account || !/^\d+$/.test(instagramPage || "")}>
+                      {instagramPending ? "Cargando publicaciones…" : "Cargar publicaciones"}
+                    </button>
+                    {currentInstagramFeed?.username && <p className="helper">@{currentInstagramFeed.username}</p>}
+                    {currentInstagramFeed && currentInstagramFeed.posts.length === 0 && <p className="helper" role="status">No se encontraron publicaciones.</p>}
+                    {currentInstagramFeed?.after && (
+                      <button type="button" className="text-button" onClick={() => loadInstagramPosts(currentInstagramFeed.after)} disabled={busy || instagramPending}>Cargar más</button>
+                    )}
+                    {instagramError?.key === instagramFeedKey && <p className="helper" role="alert">{instagramError.message}</p>}
+                  </div>
+                )}
+                {rows.some((r) => usesUploadedMedia(r.source)) && (
                   <div className="identity">
                     <strong>Configuración heredada del anuncio base</strong>
                     <p>
@@ -2117,9 +2209,26 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                             id: "existing",
                             name: "Creativo existente en Meta",
                           },
+                          ...(mode === "existing" ? [{ id: "instagram-post", name: "Usar publicación existente · Instagram" }] : []),
                         ]}
                       />
-                      {row.source !== "existing" ? (
+                      {row.source === "instagram-post" ? (
+                        <Picker
+                          label="Publicación de Instagram"
+                          value={canUseInstagramPost(row) ? row.instagramPost?.post.id || "" : ""}
+                          items={(currentInstagramFeed?.posts || []).map((post) => ({ id: post.id, name: post.caption?.slice(0, 100) || `${post.type === "VIDEO" ? "Video" : "Publicación"} · ${post.id}` }))}
+                          placeholder="Elegí una publicación"
+                          disabled={busy || !currentInstagramFeed?.posts.length}
+                          onChange={(mediaId) => {
+                            const post = currentInstagramFeed?.posts.find((item) => item.id === mediaId);
+                            if (!post || !currentInstagramFeed) return;
+                            update(row.key, {
+                              instagramPost: { post, page: instagramPage, instagram: currentInstagramFeed.instagram, account },
+                              ...(row.nameAuto ? { name: post.caption?.trim().slice(0, 200) || `Instagram ${post.id}` } : {}),
+                            });
+                          }}
+                        />
+                      ) : usesUploadedMedia(row.source) ? (
                         <Picker
                           label="Formato"
                           value={row.mediaType}
@@ -2143,6 +2252,29 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                         />
                       )}
                     </div>
+                    {row.source === "instagram-post" && (
+                      <div className="inherited-copy">
+                        {canUseInstagramPost(row) && row.instagramPost?.post.thumbnail && <NextImage unoptimized src={row.instagramPost.post.thumbnail} width={80} height={80} style={{ objectFit: "cover" }} alt="Vista previa de la publicación" />}
+                        <label className="field">
+                          <span>Enlace o ID de Instagram</span>
+                          <input value={row.instagramReference || ""} disabled={busy || instagramPending} onChange={(event) => update(row.key, { instagramReference: event.target.value, instagramPost: undefined })} />
+                        </label>
+                        <button type="button" className="secondary-button" disabled={busy || instagramPending || !row.instagramReference?.trim() || !/^\d+$/.test(instagramPage)} onClick={() => findInstagramPost(row)}>Buscar publicación</button>
+                        {canUseInstagramPost(row) && row.instagramPost && (
+                          <div>
+                            {row.instagramPost.post.permalink && <a href={row.instagramPost.post.permalink} target="_blank" rel="noreferrer">Abrir publicación original</a>}
+                            <p>ID {row.instagramPost.post.id}</p>
+                            <p>{row.instagramPost.post.caption}</p>
+                          </div>
+                        )}
+                        <Picker label="Botón" value={row.instagramCta || "LEARN_MORE"} items={INSTAGRAM_WEB_CTAS.map((id) => ({ id, name: id }))} disabled={busy} onChange={(instagramCta) => update(row.key, { instagramCta })} />
+                        <label className="field">
+                          <span>Destino web (HTTPS)</span>
+                          <input type="url" value={row.instagramLink || ""} disabled={busy} onChange={(event) => update(row.key, { instagramLink: event.target.value })} />
+                        </label>
+                        {!supportsInstagramWebDestination(instagramDestination(row, i)) && <p>Seleccioná un conjunto con destino web.</p>}
+                      </div>
+                    )}
                     {row.source === "drive" && (
                       <label className="field">
                         <span>
@@ -2173,13 +2305,13 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                         <input type="file" accept="image/jpeg,image/png,video/mp4,video/quicktime" disabled={busy} onChange={(e) => upload(row, e.target.files?.[0])} />
                       </label>
                     )}
-                    {row.uploadError && (
+                    {usesUploadedMedia(row.source) && row.uploadError && (
                       <Alert variant="destructive">
                         <AlertTriangle />
                         <AlertDescription>{row.uploadError} · Volvé a elegir el archivo para reintentar.</AlertDescription>
                       </Alert>
                     )}
-                    {row.source !== "existing" && (
+                    {usesUploadedMedia(row.source) && (
                       <label className="copy-toggle">
                         <Checkbox
                           checked={row.useCommon}
@@ -2195,7 +2327,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                         Usar texto común del lote
                       </label>
                     )}
-                    {row.source !== "existing" && row.useCommon && (
+                    {usesUploadedMedia(row.source) && row.useCommon && (
                       <div className="inherited-copy">
                         <p>{common.message || "Completá el texto común arriba."}</p>
                         <small>
@@ -2204,7 +2336,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                         <span>{common.link || "Falta el enlace de destino"}</span>
                       </div>
                     )}
-                    {row.source !== "existing" && !row.useCommon && (
+                    {usesUploadedMedia(row.source) && !row.useCommon && (
                       <>
                         <label className="field">
                           <span>Texto principal</span>
@@ -2283,12 +2415,12 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
               <div className="media-counts">
                 <div>
                   <AppIcon icon={ImageIcon} />
-                  <strong>{rows.filter((r) => r.source !== "existing" && r.mediaType === "image").length}</strong>
+                  <strong>{rows.filter((r) => usesUploadedMedia(r.source) && r.mediaType === "image").length}</strong>
                   <span>imágenes</span>
                 </div>
                 <div>
                   <AppIcon icon={Video} />
-                  <strong>{rows.filter((r) => r.source !== "existing" && r.mediaType === "video").length}</strong>
+                  <strong>{rows.filter((r) => usesUploadedMedia(r.source) && r.mediaType === "video").length}</strong>
                   <span>videos</span>
                 </div>
                 <div>
@@ -2490,6 +2622,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                                 <StatusBadge badgeKey={jobKey}>{jobText}</StatusBadge>
                               </div>
                               {refId && <small className="inspector-id">ID: {refId}</small>}
+                              {j.state?.instagramMedia && <small>Publicación de Instagram {j.state.instagramMedia} · {j.state.cta} · {j.state.link} · En pausa</small>}
                               {j.state?.error && (
                                 <div className="inspector-error">
                                   <Alert variant="destructive">
@@ -2886,7 +3019,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                           <td>{r.name}</td>
                           <td>{placement === "campaign" ? placementCampaignName : selectedCampaign?.name}</td>
                           <td>{placement === "campaign" || placement === "adset" ? placementGroupForRow(r)?.name || "Sin asignar" : sets.find((s) => s.id === targetAdsetForRow(r, i))?.name || "Sin asignar"}</td>
-                          <td>{r.source === "existing" ? "Meta" : r.mediaType === "image" ? "Imagen" : "Video"}</td>
+                          <td>{r.source === "existing" ? "Meta" : r.source === "instagram-post" ? "Instagram" : r.mediaType === "image" ? "Imagen" : "Video"}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2896,9 +3029,17 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                   <div key={r.key} className="review-ad">
                     <p>
                       <AppIcon icon={CircleCheck} size="secondary" />
-                      <strong>{r.name}</strong> · {r.source === "existing" ? "creativo existente" : r.mediaType === "image" ? "imagen" : "video"}
+                      <strong>{r.name}</strong> · {r.source === "existing" ? "creativo existente" : r.source === "instagram-post" ? "publicación de Instagram" : r.mediaType === "image" ? "imagen" : "video"}
                     </p>
-                    {r.source !== "existing" && (
+                    {r.source === "instagram-post" && r.instagramPost && (
+                      <>
+                        <p>{r.instagramPost.post.caption}</p>
+                        <p>{r.instagramPost.post.permalink && <a href={r.instagramPost.post.permalink} target="_blank" rel="noreferrer">Publicación original</a>} · ID {r.instagramPost.post.id}</p>
+                        <p>Página {r.instagramPost.page} · Instagram {r.instagramPost.instagram}</p>
+                        <p>{r.instagramCta || "LEARN_MORE"} · {r.instagramLink} · En pausa</p>
+                      </>
+                    )}
+                    {usesUploadedMedia(r.source) && (
                       <>
                         <p>{resolveCopy(r, common).message || "Sin texto principal"}</p>
                         <small>

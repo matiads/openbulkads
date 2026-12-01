@@ -59,12 +59,14 @@ El servidor es *stateless*: responde JSON a cada `POST` y no abre un stream con 
 | `list_ads` | Anuncios de una campaña con su conjunto, para elegir el modelo. | No |
 | `get_ad` | Describe un anuncio modelo: campaña, conjunto, conversión, Página/Instagram y copy. | No |
 | `list_drive_folder` | Imágenes y videos de una carpeta **pública** de Drive, con su link de archivo y tamaño. Marca los que superan el límite de OpenBulkAds. | No |
-| `plan_campaign` | Arma el plan de una carga desde un anuncio modelo (hasta 20 anuncios) y devuelve un `planId`. `placement`: `ads` (estructura existente), `adset` (conjunto nuevo, `adsetName`) o `campaign` (campaña nueva, `campaignName` + `adsetName`). Cada anuncio es un archivo de Drive (`type` + `drive`) o un creativo existente (`creative`); el copy se hereda del modelo y se puede cambiar en común o por anuncio. | No |
+| `plan_campaign` | Arma el plan de una carga desde un anuncio modelo (hasta 20 anuncios) y devuelve un `planId`. `placement`: `ads` (estructura existente), `adset` (conjunto nuevo, `adsetName`) o `campaign` (campaña nueva, `campaignName` + `adsetName`). Cada anuncio puede usar un archivo de Drive (`type` + `drive`), un creativo existente (`creative`) o una publicación de Instagram (`instagramPost`). | No |
 | `execute_plan` | Crea en pausa el plan aprobado. Exige el `planId` y el plan exactos. | Sí, en pausa |
 | `get_run` | Estado de una carga: campaña y conjunto creados y cada anuncio. | No |
 | `retry_run` | Retoma una carga: sigue lo pendiente y reintenta sólo lo que no puede duplicar objetos (por ejemplo, una descarga de Drive que falló). | Sí, en pausa |
 
 No hay herramientas para activar, borrar ni editar objetos existentes.
+
+Para usar una publicación de Instagram, pasá en `instagramPost` su ID de medio o un enlace `/p/` o `/reel/`. Indicá un destino HTTPS en `link` y elegí un botón web en `cta` (por defecto `LEARN_MORE`). La publicación debe pertenecer a la cuenta profesional vinculada a la Página del anuncio modelo. El plan muestra el texto original y el destino. La ejecución referencia el medio original y crea el anuncio en pausa.
 
 ## Garantías
 

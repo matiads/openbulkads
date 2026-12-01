@@ -226,7 +226,13 @@ export async function advanceJob(user: string, jobId: unknown, retryPreparation?
         try {
           v = await call(
             p.account + "/adcreatives",
-            {
+            p.source === "instagram-post" ? {
+              name: p.name,
+              object_id: p.page,
+              instagram_user_id: p.instagram,
+              source_instagram_media_id: p.instagramMedia,
+              call_to_action: { type: p.cta, value: { link: p.link } },
+            } : {
               name: p.name,
               object_story_spec: newStory(p, s),
               ...(p.urlTags ? { url_tags: p.urlTags } : {}),
@@ -268,9 +274,16 @@ export async function advanceJob(user: string, jobId: unknown, retryPreparation?
         s.stage = "verify";
       } else if (s.stage === "verify") {
         const v = await call(s.adId, { fields: "id,status,effective_status" });
+        if (v.status !== "PAUSED") throw new Error("Revisá el estado del anuncio en Ads Manager.");
+        if (p.source === "instagram-post") {
+          const creative = await call(s.creativeId, { fields: "source_instagram_media_id" });
+          if (creative.source_instagram_media_id !== p.instagramMedia) throw new Error("Meta no confirmó el ID de la publicación original.");
+          s.instagramMedia = creative.source_instagram_media_id;
+          s.cta = p.cta;
+          s.link = p.link;
+        }
         s.metaStatus = v.status;
         s.effectiveStatus = v.effective_status;
-        if (v.status !== "PAUSED") throw new Error("Revisá el estado del anuncio en Ads Manager.");
         s.stage = "done";
         status = "done";
       }

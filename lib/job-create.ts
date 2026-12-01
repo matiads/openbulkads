@@ -4,6 +4,7 @@ import { selectTemplateSets } from "@/lib/template-selection";
 import { RECOVERY_FIELDS } from "@/lib/attribution-recovery";
 import { CREATIVE_FIELDS, CTAS, campaignKind, describeModel, promotedObjectFromCreative, whatsappPhoneFromLink, isMetaCta, validateDestinationLink } from "@/lib/model";
 import { buildCampaignParams, buildAdSetParams, validateSets, BID_STRATEGIES } from "@/lib/campaign-build";
+import { instagramIdentity, resolveInstagramMedia, INSTAGRAM_WEB_CTAS, supportsInstagramWebDestination } from "@/lib/instagram-post";
 import { z } from "zod";
 import { meta } from "@/lib/server";
 import { mediaStore } from "@/lib/media/storage";
@@ -24,8 +25,9 @@ const adSchema = z.object({
   account: z.string(),
   adset: identifier,
   name: z.string().trim().min(1).max(200),
-  source: z.enum(["existing", "drive", "upload"]),
+  source: z.enum(["existing", "drive", "upload", "instagram-post"]),
   creative: identifier.optional(),
+  instagramMedia: identifier.optional(),
   mediaType: z.enum(["image", "video"]).default("image"),
   drive: z.string().optional(),
   uploadKey: z.string().optional(),
@@ -118,6 +120,11 @@ export async function prepareJob(user: string, input: any) {
   p.account = account(p.account);
   let state: any = {}, initialStatus = "ready";
   if (p.kind === "run-plan") {
+    for (const ad of p.ads) {
+      if (ad.source !== "instagram-post") continue;
+      if (account(ad.account) !== p.account) throw new Error("La cuenta del anuncio no coincide con la carga.");
+      await prepareJob(user, ad);
+    }
     state = { stage: "planned" };
     initialStatus = "done";
   } else if (p.kind === "campaign") {
@@ -187,6 +194,18 @@ export async function prepareJob(user: string, input: any) {
       const c = await call(p.creative, { fields: "id,account_id" });
       if (account(c.account_id) !== p.account) throw new Error("El creativo pertenece a otra cuenta.");
       state.creativeId = p.creative;
+    } else if (p.source === "instagram-post") {
+      if (!p.page || !p.instagram || !p.instagramMedia) throw new Error("Falta la identidad o el ID de la publicación de Instagram.");
+      if (p.message || p.title || p.description || p.urlTags) throw new Error("El anuncio conserva el texto de la publicación original.");
+      if (set.promoted_object?.page_id && set.promoted_object.page_id !== p.page) throw new Error("La Página no coincide con el conjunto.");
+      if (!supportsInstagramWebDestination(set.destination_type)) throw new Error("Seleccioná un conjunto con destino web.");
+      if (!(INSTAGRAM_WEB_CTAS as readonly string[]).includes(p.cta)) throw new Error("Seleccioná un botón con destino web.");
+      if (!p.link) throw new Error("Ingresá un destino web HTTPS para la publicación.");
+      validateDestinationLink("WEBSITE", p.link);
+      const instagram = await instagramIdentity(call, p.page);
+      if (instagram.id !== p.instagram) throw new Error("La cuenta de Instagram no está vinculada a la Página seleccionada.");
+      await resolveInstagramMedia(call, p.instagram, p.instagramMedia);
+      state.stage = "creative";
     } else {
       if (!p.model) throw new Error("Elegí un anuncio base. Su formulario, mensajería o conversión se hereda automáticamente.");
       if (!p.page) throw new Error("Falta el ID de la Página.");

@@ -334,3 +334,35 @@ test("get_run reports done for a run into an existing adset, which creates no st
   const pending: any = await harness({ jobs: [jobs[0]] }).tool("get_run").run({ runId: id }, harness({ jobs: [jobs[0]] }).ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
   assert.equal(pending.status, "running");
 });
+
+test("Instagram ID and reel URL resolve to the same original in a read-only plan", async () => {
+  const media = { id: "12345", owner: { id: "444" }, permalink: "https://www.instagram.com/reel/Sample_1/", caption: "Original" };
+  const { ctx, created, tool, session, prepared } = harness({ adsets: {
+    "900000000000002": { instagram_business_account: { id: "444" } },
+    "12345": media,
+    "444/media": { data: [media] },
+  } });
+  const call = session.call;
+  session.call = async (path, params, method) => {
+    assert.ok(!method || method === "GET");
+    return call(path, params);
+  };
+  const result = await tool("plan_campaign").run(input({
+    ads: [
+      { name: "By ID", instagramPost: "12345", cta: "SHOP_NOW" },
+      { name: "By link", instagramPost: "https://instagram.com/reel/Sample_1?igsh=example", cta: "SHOP_NOW" },
+    ],
+  }), ctx) as {
+    planId: string;
+    plan: unknown;
+    summary: { ads: { instagramMedia: string; permalink: string; caption: string; cta: string; link: string }[] };
+  };
+  assert.deepEqual(result.summary.ads.map((ad) => [ad.instagramMedia, ad.permalink, ad.caption, ad.cta, ad.link]), [
+    [media.id, media.permalink, media.caption, "SHOP_NOW", "https://shop.example/"],
+    [media.id, media.permalink, media.caption, "SHOP_NOW", "https://shop.example/"],
+  ]);
+  assert.deepEqual(prepared.slice(1).map((ad) => [ad.instagram, ad.instagramMedia, ad.message]), [["444", "12345", ""], ["444", "12345", ""]]);
+  assert.equal(created.length, 0);
+  await tool("execute_plan").run({ planId: result.planId, plan: JSON.parse(JSON.stringify(result.plan)) }, ctx);
+  assert.equal(created[0].ads[0].instagramMedia, "12345");
+});
