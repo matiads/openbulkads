@@ -133,13 +133,14 @@ function runSummary(run: JobRun): RunSummary {
     : badgeKey === "failed" ? "Con errores"
     : badgeKey === "review" ? "Revisar en Meta"
     : badgeKey === "working" ? "En ejecución"
+    : run.plan?.status === "pending_approval" ? "Por aprobar"
     : stageLabel[current?.state?.stage] || "Pendiente";
   const bucket: RunSummary["bucket"] =
     badgeKey === "done" ? "done"
     : badgeKey === "review" ? "review"
     : badgeKey === "failed" || badgeKey === "partial" ? "failed"
     : "progress";
-  const canResume = Boolean(run.plan && (completed < expected || run.jobs.some((job) => job.status !== "done")));
+  const canResume = Boolean(run.plan && run.plan.status === "done" && (completed < expected || run.jobs.some((job) => job.status !== "done")));
   return { completed, expected, current, badgeKey, badgeText, bucket, canResume };
 }
 const statusBadgeClass: Record<string, string> = {
@@ -298,6 +299,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     // Capture the initial clock outside render; the interval below owns subsequent updates.
     // eslint-disable-next-line react-hooks/purity -- wall-clock display must start at current time.
     [clock, setClock] = useState(Date.now());
+  const [mcpConfig, setMcpConfig] = useState<{ status: string; accounts: string[] }>({ status: "disabled", accounts: [] });
   const [configOpen, setConfigOpen] = useState(false),
     [appId, setAppId] = useState("1638631194443006"),
     [appSecret, setAppSecret] = useState(""),
@@ -527,6 +529,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     setNotice("");
     try {
       const config = await api("settings");
+      setMcpConfig(config.mcp);
       setAppId(config.appId);
       setHasSecret(config.hasAppSecret);
       setAppSecret("");
@@ -583,6 +586,13 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     const timer = setInterval(() => setClock(Date.now()), 60000);
     return () => clearInterval(timer);
   }, []);
+  useEffect(() => {
+    if (!selectedRunId) return;
+    const timer = setInterval(() => {
+      void api("jobs").then(({ data }) => setJobs(data)).catch(() => {});
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [selectedRunId]);
   useEffect(() => {
     // Initial bootstrap deliberately synchronizes dependent form state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -1319,6 +1329,8 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
               page: post.page,
               instagram: post.instagram,
               instagramMedia: post.post.id,
+              instagramPermalink: post.post.permalink,
+              instagramCaption: post.post.caption,
               cta: row.instagramCta || "LEARN_MORE",
               link: row.instagramLink?.trim(),
             } : {
@@ -1332,42 +1344,11 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
             }),
           };
         });
-        await api("jobs", { method: "POST", body: JSON.stringify({ kind: "run-plan", runId, runName, runTotal, account, campaign, adset, placement, ...plannedStructureNames(placement, { campaignName: placementCampaignName, adsetName: placementAdsetName }), structureGroups, ads: plannedAds }) });
-        const targetSets = new Map<string, string>();
-        let targetCampaign = campaign;
-        for (let i = 0; i < structureGroups.length; i++) {
-          const group = structureGroups[i];
-          if (placement === "campaign" && i === 0) {
-            const structureJob = await api("jobs", { method: "POST", body: JSON.stringify({ kind: "template", runId, runName, runIndex: 1, runTotal, account, campaign, name: placementCampaignName, adsetIds: [adset], adsetName: group.name }) });
-            const structure = await runJob(structureJob);
-            targetCampaign = structure.state.campaignId;
-            const target = structure.state.copiedSets?.[0]?.id;
-            if (!targetCampaign || !target) throw new Error("Meta no devolvió la estructura de la campaña nueva.");
-            targetSets.set(group.key, target);
-          } else {
-            const structureJob = await api("jobs", { method: "POST", body: JSON.stringify({ kind: "adset-copy", runId, runName, runIndex: i + 1, runTotal, account, campaign: targetCampaign, adset, name: group.name }) });
-            const structure = await runJob(structureJob);
-            if (!structure.state.adsetId) throw new Error("Meta no devolvió uno de los conjuntos nuevos.");
-            targetSets.set(group.key, structure.state.adsetId);
-          }
-        }
-        const queued: any[] = [];
-        for (const planned of plannedAds) {
-          const payload = { ...planned, adset: placement === "ads" ? planned.adset : targetSets.get(planned.targetGroup) };
-          const job = await api("jobs", {
-            method: "POST",
-            body: JSON.stringify(payload),
-          });
-          queued.push({ ...job, payload });
-        }
-        await refreshJobs();
-        for (let i = 0; i < queued.length && !stop.current; i++) {
-          const job = queued[i];
-          const completed = await runJob(job);
-          if (completed.status !== "done") break;
-          setQueueProgress(Math.round(((i + 1) / rows.length) * 100));
-        }
-        setNotice(stop.current ? "Cola detenida. Podés retomar desde el historial." : "Revisá el historial para ver los anuncios creados y sus estados.");
+        const plan = { kind: "run-plan", runId, runName, runTotal, account, campaign, adset, placement, ...plannedStructureNames(placement, { campaignName: placementCampaignName, adsetName: placementAdsetName }), structureGroups, ads: plannedAds };
+        await api("runs", { method: "POST", body: JSON.stringify({ action: "start", plan }) });
+        setNotice("Carga iniciada. Seguí el resultado en Historial.");
+        setHistoryFilter("all");
+        setSelectedRunId(runId);
       }
       await refreshJobs();
     } catch (e: any) {
@@ -1431,60 +1412,12 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
       setBusy(false);
     }
   }
-  async function resumeRun(run: JobRun) {
-    const plan = run.plan?.payload;
-    if (!plan) return;
+  async function startSavedRun(run: JobRun, action: "approve" | "retry") {
     setBusy(true);
-    stop.current = false;
     setNotice("");
     try {
-      const operations = [...run.jobs];
-      const structureGroups = plan.placement === "ads" ? [] : plan.structureGroups?.length ? plan.structureGroups : [{ key: "legacy", name: plan.adsetName, rowKeys: plan.ads.map((ad: any) => ad.name) }];
-      const targetSets = new Map<string, string>();
-      let targetCampaign = plan.campaign;
-      if (plan.placement !== "ads") {
-        for (let i = 0; i < structureGroups.length; i++) {
-          const group = structureGroups[i];
-          const structureKind = plan.placement === "campaign" && i === 0 ? "template" : "adset-copy";
-          const structurePayload = structureKind === "template"
-            ? { kind: "template", runId: plan.runId, runName: plan.runName, runIndex: 1, runTotal: plan.runTotal, account: plan.account, campaign: plan.campaign, name: plan.campaignName, adsetIds: [plan.adset], adsetName: group.name }
-            : { kind: "adset-copy", runId: plan.runId, runName: plan.runName, runIndex: i + 1, runTotal: plan.runTotal, account: plan.account, campaign: targetCampaign, adset: plan.adset, name: group.name };
-          let structure = operations.find((job) => job.kind === structureKind && Number(job.payload.runIndex) === i + 1);
-          if (!structure) {
-            const created = await api("jobs", { method: "POST", body: JSON.stringify(structurePayload) });
-            structure = { ...created, kind: structureKind, payload: structurePayload };
-            operations.push(structure);
-          }
-          if (structure.status !== "done") {
-            if (structure.status === "failed" && !canResumeRejectedJob(structure)) throw new Error(structure.state?.error || "La estructura requiere revisión.");
-            const next = structure.status === "failed" ? await api("jobs", { method: "PATCH", body: JSON.stringify({ jobId: structure.id, retryPreparation: true }) }) : structure;
-            structure = { ...structure, ...(await runJob(next)) };
-          }
-          if (structureKind === "template") targetCampaign = structure.state.campaignId;
-          const target = structureKind === "template" ? structure.state.copiedSets?.[0]?.id : structure.state.adsetId;
-          if (!targetCampaign || !target) throw new Error("No se encontró la estructura de destino del run.");
-          targetSets.set(group.key, target);
-        }
-      }
-      const plannedAds = [...plan.ads].sort((a: any, b: any) => a.runIndex - b.runIndex);
-      for (let i = 0; i < plannedAds.length && !stop.current; i++) {
-        const payload = { ...plannedAds[i], adset: plan.placement === "ads" ? plannedAds[i].adset : targetSets.get(plannedAds[i].targetGroup || structureGroups[0]?.key) };
-        let job = operations.find((candidate) => candidate.kind === "ad" && candidate.payload.runIndex === payload.runIndex);
-        if (!job) {
-          const created = await api("jobs", { method: "POST", body: JSON.stringify(payload) });
-          job = { ...created, kind: "ad", payload };
-          operations.push(job);
-        }
-        if (job.status === "done") {
-          setQueueProgress(Math.round(((i + 1) / plannedAds.length) * 100));
-          continue;
-        }
-        if (job.status === "failed" && !canResumeRejectedJob(job)) throw new Error(job.state?.error || "Este anuncio requiere revisión.");
-        const next = job.status === "failed" ? await api("jobs", { method: "PATCH", body: JSON.stringify({ jobId: job.id, retryPreparation: true }) }) : job;
-        await runJob(next);
-        setQueueProgress(Math.round(((i + 1) / plannedAds.length) * 100));
-      }
-      setNotice(stop.current ? "Carga detenida. Podés retomarla nuevamente desde el historial." : "Carga retomada y completada.");
+      await api("runs", { method: "POST", body: JSON.stringify({ action, runId: run.id }) });
+      setNotice("Carga iniciada. Seguí el resultado en Historial.");
       await refreshJobs();
     } catch (e: any) {
       setNotice(e.message);
@@ -1533,7 +1466,10 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     setMode(nextMode);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
-  const openHistory = () => document.getElementById("history")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const openHistory = () => {
+    void refreshJobs();
+    document.getElementById("history")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   return (
     <TooltipProvider>
     <SidebarProvider className="shell" style={{ "--sidebar-width": "15rem", "--sidebar-width-icon": "4rem" } as CSSProperties}>
@@ -2536,7 +2472,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                           </TableCell>
                           <TableCell className="history-action" onClick={(e) => e.stopPropagation()}>
                             {s.canResume ? (
-                              <button className="text-button" disabled={busy} onClick={() => resumeRun(run)}><AppIcon icon={RotateCcw} size="secondary" />Reintentar</button>
+                              <button className="text-button" disabled={busy} onClick={() => startSavedRun(run, "retry")}><AppIcon icon={RotateCcw} size="secondary" />Reintentar</button>
                             ) : (
                               <button className="text-button" onClick={() => setSelectedRunId(run.id)}><AppIcon icon={Eye} size="secondary" />Ver detalle</button>
                             )}
@@ -2579,6 +2515,27 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                       </div>
                     </dl>
                   </section>
+                  {selectedRun.plan?.state?.runError && <p role="alert">{selectedRun.plan.state.runError}</p>}
+                  {selectedRun.plan?.status === "pending_approval" && (
+                    <section className="inspector-block">
+                      <h3>Plan para aprobar</h3>
+                      <p>Campaña {inspector.plan.campaignName || inspector.plan.campaign} · Conjunto {inspector.plan.adsetName || inspector.plan.adset}</p>
+                      {inspector.plan.ads.map((ad: { runIndex: number; name: string; source: string; adset: string; page?: string; instagram?: string; instagramPermalink?: string; instagramMedia?: string; instagramCaption?: string; creative?: string; drive?: string; message?: string; title?: string; description?: string; urlTags?: string; cta?: string; link?: string }) => (
+                        <div key={ad.runIndex} className="review-ad">
+                          <strong>{ad.name}</strong>
+                          <p>Conjunto {inspector.plan.adsetName || ad.adset} · Página {ad.page || "—"} · Instagram {ad.instagram || "—"}</p>
+                          {ad.instagramMedia && <p>Publicación {ad.instagramMedia} {ad.instagramPermalink}</p>}
+                          {ad.creative && <p>Creativo {ad.creative}</p>}
+                          {ad.drive && <p>Archivo {ad.drive}</p>}
+                          {ad.source !== "existing" && <>
+                            <p>{ad.instagramCaption || ad.message}</p>
+                            <p>{ad.title} {ad.description}</p>
+                            <p>{ad.cta} · {ad.link} {ad.urlTags}</p>
+                          </>}
+                        </div>
+                      ))}
+                    </section>
+                  )}
                   {(inspector.campaignId || inspector.adsetId) && (
                     <section className="inspector-block">
                       {inspector.campaignId && (
@@ -2648,9 +2605,14 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                     </div>
                   </section>
                 </div>
+                {selectedRun.plan?.status === "pending_approval" && (
+                  <div className="inspector-foot">
+                    <button className="primary" disabled={busy} onClick={() => startSavedRun(selectedRun, "approve")}>Aprobar y crear en pausa</button>
+                  </div>
+                )}
                 {inspector.s.canResume && (
                   <div className="inspector-foot">
-                    <button className="primary" disabled={busy} onClick={() => resumeRun(selectedRun)}>
+                    <button className="primary" disabled={busy} onClick={() => startSavedRun(selectedRun, "retry")}>
                       <AppIcon icon={RotateCcw} size="secondary" />
                       Reintentar operaciones pendientes
                     </button>
@@ -2753,6 +2715,12 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
             <DialogTitle>Configuración</DialogTitle>
             <DialogDescription>Configurá tu app de Meta y elegí las cuentas que usás en este espacio.</DialogDescription>
           </DialogHeader>
+          <section>
+            <h3>Conexión MCP</h3>
+            <p>{mcpConfig.status === "configured" ? "Configurada" : mcpConfig.status === "no_accounts" ? "Sin cuentas habilitadas" : "Deshabilitada para este usuario"}</p>
+            {mcpConfig.accounts.length > 0 && <p>Cuentas habilitadas · {mcpConfig.accounts.join(", ")}</p>}
+            <p>Los planes de MCP requieren aprobación en Historial.</p>
+          </section>
           <section>
             <h3>Token de Meta</h3>
             {connected && (

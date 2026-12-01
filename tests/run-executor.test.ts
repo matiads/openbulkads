@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { prepareRunStart } from "../lib/run-approval";
+import { configuredMcpAccounts, requireMcpAccount } from "../lib/mcp/scope";
 import { executeRun, type RunDeps, type RunJob } from "../lib/run-executor";
 
 const RUN = "11111111-1111-4111-8111-111111111111";
@@ -107,4 +109,45 @@ test("does not retry a failure that could duplicate objects in Meta", async () =
 test("rejects an unknown run", async () => {
   const { deps } = harness();
   await assert.rejects(executeRun("alice", "22222222-2222-4222-8222-222222222222", { ...deps, listRunJobs: async () => [] }), /Carga inexistente/);
+});
+
+test("only the owner can approve the pending run once; Historial and retries keep the same jobs", async () => {
+  const { jobs, calls, deps } = harness();
+  jobs[0].status = "pending_approval";
+  jobs[0].state = { approval: { source: "mcp", expiresAt: "2026-12-03T00:00:00Z" } };
+  let authorized = true;
+  const authorization = {
+    list: async (user: string) => user === "alice" ? jobs.map((job) => structuredClone(job)) : [],
+    authorize: async () => requireMcpAccount(authorized ? ["act_1"] : [], "act_1"),
+    now: () => Date.parse("2026-12-02T00:00:00Z"),
+    confirm: async () => {
+      if (jobs[0].status !== "pending_approval") return false;
+      jobs[0].status = "done";
+      return true;
+    },
+  };
+  await assert.rejects(executeRun("alice", RUN, deps), /requiere aprobación/);
+  await assert.rejects(prepareRunStart("bob", RUN, "approve", authorization), /inexistente/);
+  await assert.rejects(prepareRunStart("alice", RUN, "retry", authorization), /Aprobá el plan/);
+  await assert.rejects(prepareRunStart("alice", RUN, "approve", { ...authorization, now: () => Date.parse("2026-12-04") }), /venció/);
+  authorized = false;
+  await assert.rejects(prepareRunStart("alice", RUN, "approve", authorization), /no está habilitada/);
+  assert.equal(calls.length, 0);
+  authorized = true;
+  const approvals = await Promise.allSettled([
+    prepareRunStart("alice", RUN, "approve", authorization),
+    prepareRunStart("alice", RUN, "approve", authorization),
+  ]);
+  assert.equal(approvals.filter((result) => result.status === "fulfilled").length, 1);
+  const initial = await executeRun("alice", RUN, deps);
+  assert.equal(initial.status, "done");
+  await prepareRunStart("alice", RUN, "retry", authorization);
+  assert.deepEqual((await executeRun("alice", RUN, deps)).ads, initial.ads);
+  assert.equal(calls.filter((call) => call.startsWith("create:")).length, 3);
+});
+
+test("MCP account configuration fails closed and normalizes numeric IDs", () => {
+  assert.deepEqual(configuredMcpAccounts(undefined), []);
+  assert.deepEqual(configuredMcpAccounts("act_2, invalid"), []);
+  assert.deepEqual(configuredMcpAccounts("2, act_2, 3"), ["act_2", "act_3"]);
 });

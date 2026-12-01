@@ -98,6 +98,9 @@ export function createRepositories(pool: Pool) {
       async get(id: string, owner: string): Promise<Job | null> {
         return (await pool.query<Job>(`SELECT ${jobFields} FROM jobs WHERE id=$1 AND owner=$2`, [id, owner])).rows[0] ?? null;
       },
+      async listRun(owner: string, runId: string): Promise<Job[]> {
+        return (await pool.query<Job>(`SELECT ${jobFields} FROM jobs WHERE owner=$1 AND payload::jsonb->>'runId'=$2 ORDER BY created ASC,id ASC`, [owner, runId])).rows;
+      },
       async list(owner: string): Promise<Job[]> {
         return (await pool.query<Job>(`SELECT ${jobFields} FROM jobs WHERE owner=$1 ORDER BY created DESC LIMIT 50`, [owner])).rows;
       },

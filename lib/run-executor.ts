@@ -10,6 +10,7 @@ export type RunDeps = {
   createJob(user: string, payload: any): Promise<JobView>; // eslint-disable-line @typescript-eslint/no-explicit-any
   advanceJob(user: string, jobId: string, retryPreparation?: boolean): Promise<JobView>;
   sleep(ms: number): Promise<void>;
+  authorize?(user: string, plan: RunJob): Promise<void>;
 };
 export type RunAd = { name: string; jobId?: string; status: string; adId?: string; error?: string };
 export type RunResult = { runId: string; name: string; status: "done" | "partial" | "failed"; campaignId?: string; adsetIds: string[]; ads: RunAd[]; error?: string };
@@ -19,7 +20,7 @@ const MAX_STEPS = 200;
 // Owner-scoped jobs of one run, parsed.
 export async function listRunJobs(user: string, runId: string): Promise<RunJob[]> {
   const { repositories } = await import("./repositories");
-  const rows = await (await repositories()).jobs.list(user);
+  const rows = await (await repositories()).jobs.listRun(user, runId);
   return rows
     .map((row) => ({ id: row.id, kind: row.kind, status: row.status, payload: JSON.parse(row.payload), state: JSON.parse(row.state) }))
     .filter((job) => job.payload.runId === runId);
@@ -29,6 +30,7 @@ async function defaultDeps(): Promise<RunDeps> {
   const [{ createJob }, { advanceJob }] = await Promise.all([import("./job-create"), import("./job-runner")]);
   return {
     listRunJobs,
+    authorize: (user, plan) => import("./run-approval").then(({ authorizeRun }) => authorizeRun(user, plan)),
     createJob,
     advanceJob: (user, jobId, retry) => advanceJob(user, jobId, retry),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -72,10 +74,19 @@ async function create(user: string, payload: any, deps: RunDeps): Promise<JobVie
 }
 
 export async function executeRun(user: string, runId: string, injected?: RunDeps): Promise<RunResult> {
-  const deps = injected || (await defaultDeps());
-  const operations = await deps.listRunJobs(user, runId);
+  const base = injected || (await defaultDeps());
+  const operations = await base.listRunJobs(user, runId);
   const planJob = operations.find((job) => job.kind === "run-plan" && job.payload.runId === runId);
   if (!planJob) throw new Error("Carga inexistente.");
+  if (planJob.status !== "done") throw new Error("La carga requiere aprobación desde Historial.");
+  await base.authorize?.(user, planJob);
+  const deps: RunDeps = {
+    ...base,
+    advanceJob: async (owner, id, retry) => {
+      await base.authorize?.(owner, planJob);
+      return base.advanceJob(owner, id, retry);
+    },
+  };
   const plan = planJob.payload;
   const result: RunResult = { runId, name: plan.runName || plan.campaignName || "", status: "done", adsetIds: [], ads: [] };
   const groups = plan.placement === "ads" ? [] : plan.structureGroups?.length ? plan.structureGroups : [{ key: "legacy", name: plan.adsetName }];
@@ -116,4 +127,14 @@ export async function executeRun(user: string, runId: string, injected?: RunDeps
   }
   if (result.ads.some((ad) => ad.status !== "done")) result.status = "partial";
   return result;
+}
+
+export async function runAndRecord(run: () => Promise<{ status: string; error?: string }>, record: (error: string | undefined) => Promise<void>) {
+  await record(undefined);
+  try {
+    const result = await run();
+    if (result.status === "failed") await record(result.error || "La carga falló.");
+  } catch (e) {
+    await record((e as Error).message || "La carga falló.");
+  }
 }

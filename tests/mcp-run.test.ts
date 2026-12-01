@@ -38,11 +38,19 @@ function harness(options: { model?: any; now?: number; jobs?: any[]; reject?: (p
       if (options.adsets?.[path]) return options.adsets[path];
       throw new Error(`unexpected ${path}`);
     },
-    selectedAccounts: async () => null,
+    selectedAccounts: async () => ["act_900000000000001", "act_1"],
     planSecret: SECRET,
     now: () => options.now ?? Date.parse("2026-10-30T12:00:00Z"),
     prepareJob: async (payload) => { prepared.push(payload); const error = options.reject?.(payload); if (error) throw new Error(error); return { payload, state: {}, status: "ready" }; },
-    createJob: async (payload) => { created.push(payload); return { id: "plan-job", status: "done", state: { stage: "planned" } }; },
+    submitRun: async (payload, approval) => {
+      const value = payload as { runId: string };
+      const previous = jobs.find((j) => j.kind === "run-plan" && j.payload.runId === value.runId);
+      if (previous) return previous;
+      created.push(value);
+      const job = { id: "plan-job", kind: "run-plan", status: "pending_approval", payload: value, state: { stage: "pending_approval", approval } };
+      jobs.push(job);
+      return job;
+    },
     listRunJobs: async (runId) => jobs.filter((j) => j.payload.runId === runId),
     startRun: (runId) => { started.push(runId); },
   };
@@ -89,7 +97,8 @@ test("plan_campaign rejects what the upload form would reject", async () => {
   await assert.rejects(plan.run(input({ ads: [input().ads[0], input().ads[0]] }), ctx), /nombres de los anuncios/);
   await assert.rejects(plan.run(input({ ads: [{ name: "x", type: "image", drive: "https://example.com/x.jpg" }] }), ctx), /drive.google.com/);
   await assert.rejects(plan.run(input({ cta: "not a cta" }), ctx), /cta/);
-  await assert.rejects(plan.run(input({ account: "act_999" }), ctx), /otra cuenta/);
+  await assert.rejects(plan.run(input({ account: "act_999" }), ctx), /no está habilitada/);
+  await assert.rejects(plan.run(input({ account: "act_1" }), ctx), /otra cuenta/);
   const carousel = { ...MODEL_AD, creative: { ...MODEL_AD.creative, asset_feed_spec: { images: [] } } };
   await assert.rejects(harness({ model: carousel }).tool("plan_campaign").run(input(), harness({ model: carousel }).ctx), /carrusel/);
 });
@@ -154,7 +163,7 @@ test("plan_campaign requires the names each structure creates and target adsets 
   assert.equal(h.created.length, 0);
 });
 
-test("execute_plan creates the run exactly like the upload form and starts it on the server", async () => {
+test("execute_plan sends the same run shape to Historial and never starts it", async () => {
   const { ctx, created, started, tool } = harness();
   const preview: any = await tool("plan_campaign").run(input(), ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
   const result: any = await tool("execute_plan").run({ planId: preview.planId, plan: preview.plan }, ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -171,11 +180,16 @@ test("execute_plan creates the run exactly like the upload form and starts it on
       { ...ad, runIndex: 3, name: "Demo Sale-Sample Shirt-Video", mediaType: "video", drive: "https://drive.google.com/file/d/1examplevideoxxxxxxxxxxxxxxxxxx/view" },
     ],
   });
-  assert.deepEqual(started, [run.runId]);
-  assert.deepEqual(result, { runId: run.runId, status: "started", name: "Cyber Demo - Sample Shirt" });
+  assert.deepEqual(started, []);
+  assert.deepEqual(result, { runId: run.runId, status: "pending_approval", name: "Cyber Demo - Sample Shirt" });
   // Executing the same approved plan again targets the same run, so jobs are reused, never duplicated.
   const again: any = await tool("execute_plan").run({ planId: preview.planId, plan: preview.plan }, ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
   assert.equal(again.runId, run.runId);
+  assert.equal(created.length, 1);
+  const status = await tool("get_run").run({ runId: run.runId }, ctx) as { status: string };
+  assert.equal(status.status, "pending_approval");
+  await assert.rejects(tool("retry_run").run({ runId: run.runId }, ctx), /Aprobá el plan/);
+  assert.deepEqual(started, []);
 });
 
 test("execute_plan refuses a plan that changed after the preview, a wrong planId or an expired plan", async () => {
@@ -191,7 +205,7 @@ test("execute_plan refuses a plan that changed after the preview, a wrong planId
 
 const RUN = "11111111-1111-4111-8111-111111111111";
 const runJobs = [
-  { id: "p", kind: "run-plan", status: "done", payload: { kind: "run-plan", runId: RUN, runName: "Cyber", placement: "campaign", campaign: "10", adset: "20", account: "act_1", ads: [{ name: "a", runIndex: 2 }, { name: "b", runIndex: 3 }] }, state: { stage: "planned" } },
+  { id: "p", kind: "run-plan", status: "done", payload: { kind: "run-plan", runId: RUN, runName: "Cyber", placement: "campaign", campaign: "10", adset: "20", account: "act_1", ads: [{ name: "a", runIndex: 2 }, { name: "b", runIndex: 3 }] }, state: { stage: "planned", approval: { source: "mcp" } } },
   { id: "t", kind: "template", status: "done", payload: { kind: "template", runId: RUN, runIndex: 1 }, state: { stage: "done", campaignId: "C9", copiedSets: [{ id: "S9" }] } },
   { id: "ja", kind: "ad", status: "done", payload: { kind: "ad", runId: RUN, runIndex: 2, name: "a" }, state: { stage: "done", adId: "A1" } },
   { id: "jb", kind: "ad", status: "waiting", payload: { kind: "ad", runId: RUN, runIndex: 3, name: "b" }, state: { stage: "video", note: "Meta está procesando el video." } },
@@ -254,7 +268,7 @@ test("ad names longer than the run schema allows are rejected at plan time (D3)"
 });
 
 test("a run that failed before creating any job is reported as failed with its error (S1)", async () => {
-  const failedPlan = [{ ...runJobs[0], state: { stage: "planned", runError: "La campaña modelo está archivada." } }];
+  const failedPlan = [{ ...runJobs[0], state: { stage: "planned", approval: { source: "mcp" }, runError: "La campaña modelo está archivada." } }];
   const { ctx, tool } = harness({ jobs: failedPlan });
   const result: any = await tool("get_run").run({ runId: RUN }, ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
   assert.equal(result.status, "failed");
@@ -324,7 +338,7 @@ test("placement adset names the run like the upload form (S7)", async () => {
 test("get_run reports done for a run into an existing adset, which creates no structure jobs (D5)", async () => {
   const id = "22222222-2222-4222-8222-222222222222";
   const jobs = [
-    { id: "p", kind: "run-plan", status: "done", payload: { kind: "run-plan", runId: id, runName: "WA · 1 anuncio", placement: "ads", campaign: "10", adset: "20", account: "act_1", ads: [{ name: "a", runIndex: 1 }] }, state: { stage: "planned" } },
+    { id: "p", kind: "run-plan", status: "done", payload: { kind: "run-plan", runId: id, runName: "WA · 1 anuncio", placement: "ads", campaign: "10", adset: "20", account: "act_1", ads: [{ name: "a", runIndex: 1 }] }, state: { stage: "planned", approval: { source: "mcp" } } },
     { id: "ja", kind: "ad", status: "done", payload: { kind: "ad", runId: id, runIndex: 1, name: "a" }, state: { stage: "done", adId: "A1" } },
   ];
   const { ctx, tool } = harness({ jobs });

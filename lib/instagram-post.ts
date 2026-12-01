@@ -55,14 +55,14 @@ export async function resolveInstagramMedia(call: MetaRead, instagram: string, i
   if (!code) throw new Error("Ingresá un ID de medio o un enlace de Instagram a una publicación o reel.");
   let after: string | undefined;
   const seen = new Set<string>();
-  do {
+  for (let page = 0; page < 20; page++) {
     const result = await instagramMediaPage(call, instagram, after);
     const media = (result.data || []).find((post: InstagramMedia) => post.permalink && shortcode(post.permalink) === code);
     if (media) return media;
-    if (!result.paging?.next) break;
+    if (!result.paging?.next) throw new Error("No se encontró la publicación entre los medios accesibles de la cuenta de Instagram seleccionada.");
     after = result.paging.cursors?.after;
     if (!after || seen.has(after)) throw new Error("No se pudo continuar la búsqueda de publicaciones.");
     seen.add(after);
-  } while (true);
-  throw new Error("No se encontró la publicación entre los medios accesibles de la cuenta de Instagram seleccionada.");
+  }
+  throw new Error("La publicación no está entre las primeras páginas de Instagram. Probá con el ID del medio.");
 }

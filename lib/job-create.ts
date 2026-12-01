@@ -5,6 +5,7 @@ import { RECOVERY_FIELDS } from "@/lib/attribution-recovery";
 import { CREATIVE_FIELDS, CTAS, campaignKind, describeModel, promotedObjectFromCreative, whatsappPhoneFromLink, isMetaCta, validateDestinationLink } from "@/lib/model";
 import { buildCampaignParams, buildAdSetParams, validateSets, BID_STRATEGIES } from "@/lib/campaign-build";
 import { instagramIdentity, resolveInstagramMedia, INSTAGRAM_WEB_CTAS, supportsInstagramWebDestination } from "@/lib/instagram-post";
+import type { RunApproval } from "@/lib/run-approval";
 import { z } from "zod";
 import { meta } from "@/lib/server";
 import { mediaStore } from "@/lib/media/storage";
@@ -28,6 +29,8 @@ const adSchema = z.object({
   source: z.enum(["existing", "drive", "upload", "instagram-post"]),
   creative: identifier.optional(),
   instagramMedia: identifier.optional(),
+  instagramPermalink: z.string().max(2048).optional(),
+  instagramCaption: z.string().max(5000).optional(),
   mediaType: z.enum(["image", "video"]).default("image"),
   drive: z.string().optional(),
   uploadKey: z.string().optional(),
@@ -121,7 +124,6 @@ export async function prepareJob(user: string, input: any) {
   let state: any = {}, initialStatus = "ready";
   if (p.kind === "run-plan") {
     for (const ad of p.ads) {
-      if (ad.source !== "instagram-post") continue;
       if (account(ad.account) !== p.account) throw new Error("La cuenta del anuncio no coincide con la carga.");
       await prepareJob(user, ad);
     }
@@ -242,8 +244,12 @@ export async function prepareJob(user: string, input: any) {
   return { payload: p, state, status: initialStatus };
 }
 // Validates and stores one owner-scoped job. Shared by POST /api/jobs and server-side runs.
-export async function createJob(user: string, input: any) {
-  const { payload: p, state, status: initialStatus } = await prepareJob(user, input);
+export async function createJob(user: string, input: any, approval?: RunApproval) {
+  const { payload: p, state, status } = await prepareJob(user, input);
+  if (approval && p.kind !== "run-plan") throw new Error("Sólo se pueden aprobar planes.");
+  const initialStatus = approval ? "pending_approval" : status;
+  if (approval) Object.assign(state, { stage: "pending_approval", approval });
+  const jobs = (await repositories()).jobs;
   const canonical = JSON.stringify(p),
     identityPayload = { ...p };
   delete identityPayload.runName;
@@ -251,12 +257,19 @@ export async function createJob(user: string, input: any) {
   delete identityPayload.runTotal;
   if (!identityPayload.description) delete identityPayload.description;
   if (!identityPayload.urlTags) delete identityPayload.urlTags;
-  const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(user + JSON.stringify(identityPayload)))))
+  const planKey = p.kind === "run-plan" && p.runId ? p.runId as string : undefined;
+  // Keep old run records addressable and reject a changed plan using the same run ID.
+  const previousPlan = planKey ? (await jobs.listRun(user, planKey)).find((job) => job.kind === "run-plan") : undefined;
+  const identity = planKey ? JSON.stringify([user, "run-plan", planKey]) : user + JSON.stringify(identityPayload);
+  const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity))))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
   const now = Date.now();
-  const result = await (await repositories()).jobs.create({ id: hash, owner: user, kind: p.kind, payload: canonical, state: JSON.stringify(state), status: initialStatus, created: now, updated: now });
+  const result = previousPlan
+    ? { kind: "existing" as const, job: previousPlan }
+    : await jobs.create({ id: hash, owner: user, kind: p.kind, payload: canonical, state: JSON.stringify(state), status: initialStatus, created: now, updated: now });
   if (result.kind === 'conflict') throw new Error('Trabajo existente de otro usuario.');
-  const { id: savedId, status, state: savedState } = result.job;
-  return { id: savedId, status, state: JSON.parse(savedState) };
+  if (planKey && result.job.payload !== canonical) throw new Error("El ID de carga ya corresponde a otro plan.");
+  const { id: savedId, status: savedStatus, state: savedState } = result.job;
+  return { id: savedId, status: savedStatus, state: JSON.parse(savedState) };
 }

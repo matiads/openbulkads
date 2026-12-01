@@ -43,7 +43,7 @@ export async function handleMessage<Ctx>(message: unknown, tools: McpTool<Ctx>[]
         protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : LATEST_PROTOCOL,
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
-        instructions: "OpenBulkAds crea anuncios de Meta siempre en pausa. Planificá con plan_campaign, mostrá el plan al usuario y ejecutá sólo con su aprobación.",
+        instructions: "OpenBulkAds crea anuncios de Meta siempre en pausa. Planificá con plan_campaign y enviá el plan a Historial con execute_plan. El titular debe aprobar la ejecución desde la interfaz de OpenBulkAds.",
       });
     }
     case "ping":

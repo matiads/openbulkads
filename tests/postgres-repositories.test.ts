@@ -62,6 +62,16 @@ test('repository contracts against PostgreSQL', async () => {
     const job = { id: ids[2], owner, kind: 'ad', payload: '{}', state: '{}', status: 'ready', created: 1, updated: 1 };
     assert.deepEqual((await Promise.all([repos.jobs.create(job), repos.jobs.create(job)])).map(r => r.kind).sort(), ['created', 'existing']);
     assert.equal((await repos.jobs.create({ ...job, owner: other })).kind, 'conflict');
+    const runId = randomUUID();
+    const planJob = { ...job, id: randomUUID(), kind: 'run-plan', status: 'pending_approval', payload: JSON.stringify({ runId }) };
+    await repos.jobs.create(planJob);
+    await repos.jobs.create({ ...planJob, id: randomUUID(), owner: other });
+    assert.deepEqual((await repos.jobs.listRun(owner, runId)).map((row) => row.id), [planJob.id]);
+    assert.deepEqual(await repos.jobs.listRun(owner, randomUUID()), []);
+    assert.deepEqual((await Promise.all([
+      repos.jobs.update(planJob.id, owner, { status: 'done', updated: 2, expectedStatuses: ['pending_approval'] }),
+      repos.jobs.update(planJob.id, owner, { status: 'done', updated: 2, expectedStatuses: ['pending_approval'] }),
+    ])).sort(), [false, true]);
     const ambiguous = createRepositories({
       query: async (sql: string, params: unknown[]) => {
         if (sql.startsWith('INSERT INTO jobs')) throw new Error('connection lost after insert');

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readTools } from "../lib/mcp/tools-read";
 import type { McpContext } from "../lib/mcp/context";
 
-function context(responses: Record<string, any>, selection: string[] | null = null) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function context(responses: Record<string, any>, selection: string[] = ["act_1"]) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const calls: Array<[string, Record<string, unknown>]> = [];
   const ctx: McpContext = {
     resolve: async () => ({
@@ -37,7 +37,7 @@ test("list_campaigns filters by name, converts budgets from minor units and caps
 });
 
 test("list_ads lists a campaign's ads with their adset", async () => {
-  const { ctx } = context({ "10/ads": { data: [{ id: "100", name: "PAUTA - REMERA", status: "ACTIVE", adset: { id: "50", name: "Remera Termica - Videos" } }] } });
+  const { ctx } = context({ "10": { account_id: "1" }, "10/ads": { data: [{ id: "100", name: "PAUTA - REMERA", status: "ACTIVE", adset: { id: "50", name: "Remera Termica - Videos" } }] } });
   assert.deepEqual(await tool("list_ads").run({ campaign: "10" }, ctx), { ads: [{ id: "100", name: "PAUTA - REMERA", status: "ACTIVE", adset: { id: "50", name: "Remera Termica - Videos" } }] });
   await assert.rejects(tool("list_ads").run({ campaign: "act_1" }, ctx), /campaign/);
 });
@@ -68,4 +68,15 @@ test("list_drive_folder lists the folder and flags files above the media limit",
   assert.deepEqual(result.folders, [{ id: "1ccccccccccccccccccccccccccccccccc", name: "TIENDA" }]);
   assert.equal(result.limitMb, 250);
   await assert.rejects(driveTools(async () => new Response("no", { status: 403 }))[0].run({ folder: "1examplefolderxxxxxxxxxxxxxxxxx" }, { resolve: async () => { throw new Error("x"); } }), /links de cada archivo/);
+});
+
+test("MCP rejects unlisted accounts and reads only ownership of an out-of-scope campaign or ad", async () => {
+  const { ctx, calls } = context({ "10": { account_id: "2" }, "100": { account_id: "2" } });
+  await assert.rejects(tool("list_campaigns").run({ account: "2" }, ctx), /no está habilitada/);
+  await assert.rejects(tool("list_ads").run({ campaign: "10" }, ctx), /no está habilitada/);
+  await assert.rejects(tool("get_ad").run({ ad: "100" }, ctx), /no está habilitada/);
+  assert.deepEqual(calls, [["10", { fields: "account_id" }], ["100", { fields: "account_id" }]]);
+  const empty = context({}, []);
+  assert.deepEqual(await tool("list_accounts").run({}, empty.ctx), { accounts: [] });
+  assert.deepEqual(empty.calls, []);
 });

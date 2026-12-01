@@ -1,3 +1,5 @@
+import { requireMcpAccount } from "./scope";
+export { runAndRecord } from "../run-executor";
 import { instagramIdentity, resolveInstagramMedia } from "../instagram-post";
 import { z } from "zod";
 import { account, driveUrl } from "../meta-core";
@@ -61,9 +63,9 @@ const planSchema = z.object({
 type Plan = z.infer<typeof planSchema>;
 
 function writable(session: McpSession) {
-  const { planSecret, now, prepareJob, createJob, listRunJobs, startRun } = session;
-  if (!planSecret || !now || !prepareJob || !createJob || !listRunJobs || !startRun) throw new Error("El MCP no tiene habilitada la escritura en este servidor.");
-  return { planSecret, now, prepareJob, createJob, listRunJobs, startRun };
+  const { planSecret, now, prepareJob, submitRun, listRunJobs, startRun } = session;
+  if (!planSecret || !now || !prepareJob || !submitRun || !listRunJobs || !startRun) throw new Error("El MCP no tiene habilitada la escritura en este servidor.");
+  return { planSecret, now, prepareJob, submitRun, listRunJobs, startRun };
 }
 
 // Same shapes the upload form posts (app/workspace.tsx execute), so history, resume and the
@@ -75,7 +77,7 @@ export function runPlanPayload(plan: Plan, id: string) {
   const ads = plan.ads.map((a, i) => ({
     ...base, runIndex: i + 1 + groups.length, name: a.name, adset: a.adset, ...(groups.length ? { targetGroup: "single" } : {}), source: a.source,
     ...(a.source === "drive" ? { mediaType: a.type, drive: a.drive }
-      : a.source === "instagram-post" ? { instagram: a.instagramIdentity, instagramMedia: a.instagramMedia }
+      : a.source === "instagram-post" ? { instagram: a.instagramIdentity, instagramMedia: a.instagramMedia, instagramPermalink: a.instagramPermalink, instagramCaption: a.instagramCaption }
       : { creative: a.creative }),
     message: a.message, title: a.title, description: a.description, link: a.link, urlTags: a.urlTags, cta: a.cta,
   }));
@@ -89,26 +91,15 @@ export function runPlanPayload(plan: Plan, id: string) {
 async function findRun(session: McpSession, id: string) {
   const jobs = await writable(session).listRunJobs(id);
   const planJob = jobs.find((job) => job.kind === "run-plan");
-  if (!planJob) throw new Error("Carga inexistente.");
-  return { jobs, plan: planJob.payload, runError: planJob.state?.runError as string | undefined };
-}
-
-// Wraps a server run so a failure that happens before any job exists still reaches get_run:
-// the outcome is stored on the run (cleared when a new attempt starts).
-export async function runAndRecord(run: () => Promise<{ status: string; error?: string }>, record: (error: string | undefined) => Promise<void>) {
-  await record(undefined);
-  try {
-    const result = await run();
-    if (result.status === "failed") await record(result.error || "La carga falló.");
-  } catch (e) {
-    await record((e as Error).message || "La carga falló.");
-  }
+  if (!planJob || planJob.state?.approval?.source !== "mcp") throw new Error("Carga inexistente.");
+  requireMcpAccount(await session.selectedAccounts(), planJob.payload.account);
+  return { jobs, plan: planJob.payload, planStatus: planJob.status, runError: planJob.state?.runError as string | undefined };
 }
 
 export const runTools: McpTool<McpContext>[] = [
   {
     name: "plan_campaign",
-    description: "Arma (sin crear nada) una carga desde un anuncio modelo, igual que el formulario de OpenBulkAds y para los mismos tipos (sitio web, WhatsApp, Messenger, Instagram Direct, formulario instantáneo). placement: \"ads\" = Usar estructura existente (los anuncios van al conjunto del modelo, a targetAdset o al adset de cada anuncio); \"adset\" = Crear conjunto nuevo (copia del conjunto modelo, adsetName); \"campaign\" = Crear campaña nueva (copia de la campaña modelo con un conjunto, campaignName + adsetName). Cada anuncio es un archivo de Drive (type + drive) o un creativo existente (creative). El copy se hereda del modelo y se puede pisar en común o por anuncio. Cada anuncio pasa por las mismas validaciones que la UI. Devuelve planId, un resumen y el plan: mostrale el resumen al usuario y ejecutá con execute_plan sólo si lo aprueba. Todo se crea en pausa.",
+    description: "Arma (sin crear nada) una carga desde un anuncio modelo, igual que el formulario de OpenBulkAds y para los mismos tipos (sitio web, WhatsApp, Messenger, Instagram Direct, formulario instantáneo). placement: \"ads\" = Usar estructura existente (los anuncios van al conjunto del modelo, a targetAdset o al adset de cada anuncio); \"adset\" = Crear conjunto nuevo (copia del conjunto modelo, adsetName); \"campaign\" = Crear campaña nueva (copia de la campaña modelo con un conjunto, campaignName + adsetName). Cada anuncio es un archivo de Drive (type + drive) o un creativo existente (creative). El copy se hereda del modelo y se puede pisar en común o por anuncio. Cada anuncio pasa por las mismas validaciones que la UI. Devuelve planId, un resumen y el plan: enviá el plan a Historial con execute_plan para que el titular lo apruebe desde OpenBulkAds. Todo se crea en pausa.",
     inputSchema: {
       type: "object",
       properties: {
@@ -148,6 +139,9 @@ export const runTools: McpTool<McpContext>[] = [
       const names = input.ads.map((a) => a.name);
       if (new Set(names).size !== names.length) throw new Error("Los nombres de los anuncios deben ser distintos.");
       for (const a of input.ads) if (a.drive) driveUrl(a.drive);
+      requireMcpAccount(await session.selectedAccounts(), input.account);
+      const ownership = await session.call(input.modelAd, { fields: "account_id" });
+      if (account(ownership.account_id) !== account(input.account)) throw new Error("El anuncio modelo pertenece a otra cuenta.");
       const v = await session.call(input.modelAd, { fields: `id,name,account_id,campaign{id,name,objective,status,daily_budget,lifetime_budget},adset{id,name,destination_type},creative{${CREATIVE_FIELDS}}` });
       const target = account(input.account);
       if (account(v.account_id) !== target) throw new Error("El anuncio modelo pertenece a otra cuenta.");
@@ -219,18 +213,18 @@ export const runTools: McpTool<McpContext>[] = [
   },
   {
     name: "execute_plan",
-    description: "Crea en Meta, en pausa, el plan aprobado por el usuario. Requiere el planId y el plan exactos de plan_campaign (si algo cambió, volvé a planificar). La carga corre en el servidor: seguí el avance con get_run.",
+    description: "Envía el plan exacto a Historial para aprobación en OpenBulkAds. No crea objetos en Meta. El titular revisa el plan e inicia la carga en pausa desde la web.",
     inputSchema: { type: "object", properties: { planId: { type: "string" }, plan: { type: "object" } }, required: ["planId", "plan"], additionalProperties: false },
     async run(args, ctx) {
       const session = await ctx.resolve();
-      const { planSecret, now, createJob, startRun } = writable(session);
+      const { planSecret, now, submitRun } = writable(session);
       const plan = (args.plan || {}) as Plan;
       if (!verifyPlan(planSecret, session.user, plan, args.planId) || !planSchema.safeParse(plan).success) throw new Error("El plan no coincide con su planId. Volvé a llamar a plan_campaign y mostrale el plan al usuario.");
       if (!(Date.parse(plan.expiresAt) >= now())) throw new Error("El plan venció. Volvé a llamar a plan_campaign.");
       const id = runIdFromPlan(String(args.planId));
-      await createJob(runPlanPayload(plan, id));
-      startRun(id);
-      return { runId: id, status: "started", name: plan.runName };
+      requireMcpAccount(await session.selectedAccounts(), plan.account);
+      const job = await submitRun(runPlanPayload(plan, id), { source: "mcp", expiresAt: plan.expiresAt });
+      return { runId: id, status: job.status === "pending_approval" ? "pending_approval" : "approved", name: plan.runName };
     },
   },
   {
@@ -239,7 +233,7 @@ export const runTools: McpTool<McpContext>[] = [
     inputSchema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"], additionalProperties: false },
     async run(args, ctx) {
       const input = parseArgs(z.object({ runId }), args);
-      const { jobs, plan, runError } = await findRun(await ctx.resolve(), input.runId);
+      const { jobs, plan, planStatus, runError } = await findRun(await ctx.resolve(), input.runId);
       const target = runTarget(plan.placement === "ads" ? plan : undefined, jobs);
       const structure = jobs.filter((job) => job.kind === "template" || job.kind === "adset-copy");
       const ads = [...plan.ads].sort((a, b) => a.runIndex - b.runIndex).map((planned) => {
@@ -250,7 +244,7 @@ export const runTools: McpTool<McpContext>[] = [
       });
       const all = [...structure, ...ads];
       const active = all.some((job) => ["ready", "working", "waiting"].includes(job.status));
-      const status = runError && !active ? "failed" : structure.some((job) => job.status === "failed" || job.status === "uncertain") ? "failed"
+      const status = planStatus === "pending_approval" ? "pending_approval" : runError && !active ? "failed" : structure.some((job) => job.status === "failed" || job.status === "uncertain") ? "failed"
         : all.some((job) => ["ready", "working", "waiting", "pending"].includes(job.status)) || (plan.placement !== "ads" && structure.length === 0) ? "running"
         : ads.every((ad) => ad.status === "done") ? "done" : "partial";
       const act = String(plan.account || "").replace("act_", "");
@@ -270,7 +264,8 @@ export const runTools: McpTool<McpContext>[] = [
     async run(args, ctx) {
       const input = parseArgs(z.object({ runId }), args);
       const session = await ctx.resolve();
-      await findRun(session, input.runId);
+      const run = await findRun(session, input.runId);
+      if (run.planStatus !== "done") throw new Error("Aprobá el plan en Historial antes de ejecutar.");
       writable(session).startRun(input.runId);
       return { runId: input.runId, status: "started" };
     },
