@@ -2361,7 +2361,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                 </div>
                 <div>
                   <AppIcon icon={Layers} />
-                  <strong>{rows.filter((r) => r.source === "existing").length}</strong>
+                  <strong>{rows.filter((r) => r.source === "existing" || r.source === "instagram-post").length}</strong>
                   <span>existentes</span>
                 </div>
               </div>
@@ -2977,7 +2977,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                   <strong>Estructura:</strong> {placement === "campaign" ? `Nueva campaña “${placementCampaignName}” › ${placementGroups.length} conjunto(s) nuevo(s)` : placement === "adset" ? `Campaña “${selectedCampaign?.name}” › ${placementGroups.length} conjunto(s) nuevo(s)` : `Campaña existente con distribución ${distribution === "single" ? "en un conjunto" : distribution === "round-robin" ? "automática" : "manual"}`}
                 </p>
                 <p><strong>Base:</strong> {selectedCampaign?.name} › {selectedSet?.name} › {baseAd?.name}</p>
-                <div className="plan-table-wrap">
+                <div className="plan-table-wrap shrink-0">
                   <table className="plan-table">
                     <thead><tr><th>#</th><th>Anuncio</th><th>Campaña</th><th>Conjunto</th><th>Origen</th></tr></thead>
                     <tbody>
