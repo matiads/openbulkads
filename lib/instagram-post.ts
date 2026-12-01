@@ -6,7 +6,7 @@ export function supportsInstagramWebDestination(destination: string | undefined)
 
 const MEDIA_FIELDS = "id,caption,media_type,media_url,thumbnail_url,permalink";
 
-type MetaRead = (path: string, params: Record<string, unknown>) => Promise<any>;
+type MetaRead = (path: string, params: Record<string, unknown>) => Promise<unknown>;
 export type InstagramMedia = {
   id: string;
   caption?: string;
@@ -17,15 +17,20 @@ export type InstagramMedia = {
   owner?: { id?: string };
 };
 
+type InstagramMediaPage = {
+  data?: InstagramMedia[];
+  paging?: { next?: string; cursors?: { after?: string } };
+};
+
 export async function instagramIdentity(call: MetaRead, page: string) {
-  const result = await call(page, { fields: "instagram_business_account{id,username}" });
+  const result = await call(page, { fields: "instagram_business_account{id,username}" }) as { instagram_business_account?: { id: string; username?: string } };
   const instagram = result.instagram_business_account;
   if (!instagram?.id) throw new Error("La Página no tiene una cuenta profesional de Instagram vinculada.");
-  return instagram as { id: string; username?: string };
+  return instagram;
 }
 
 export function instagramMediaPage(call: MetaRead, instagram: string, after?: string) {
-  return call(`${instagram}/media`, { fields: MEDIA_FIELDS, limit: 25, after });
+  return call(`${instagram}/media`, { fields: MEDIA_FIELDS, limit: 25, after }) as Promise<InstagramMediaPage>;
 }
 
 function shortcode(input: string) {
@@ -41,7 +46,7 @@ function shortcode(input: string) {
 export async function resolveInstagramMedia(call: MetaRead, instagram: string, input: string): Promise<InstagramMedia> {
   const reference = input.trim();
   if (/^\d+$/.test(reference)) {
-    const media = await call(reference, { fields: MEDIA_FIELDS + ",owner{id}" });
+    const media = await call(reference, { fields: MEDIA_FIELDS + ",owner{id}" }) as InstagramMedia;
     if (media.id !== reference || media.owner?.id !== instagram) throw new Error("La publicación no pertenece a la cuenta de Instagram seleccionada.");
     return media;
   }

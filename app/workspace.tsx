@@ -2254,7 +2254,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                     </div>
                     {row.source === "instagram-post" && (
                       <div className="inherited-copy">
-                        {canUseInstagramPost(row) && row.instagramPost?.post.thumbnail && <img src={row.instagramPost.post.thumbnail} width={80} height={80} style={{ objectFit: "cover" }} alt="Vista previa de la publicación" />}
+                        {canUseInstagramPost(row) && row.instagramPost?.post.thumbnail && <NextImage unoptimized src={row.instagramPost.post.thumbnail} width={80} height={80} style={{ objectFit: "cover" }} alt="Vista previa de la publicación" />}
                         <label className="field">
                           <span>Enlace o ID de Instagram</span>
                           <input value={row.instagramReference || ""} disabled={busy || instagramPending} onChange={(event) => update(row.key, { instagramReference: event.target.value, instagramPost: undefined })} />

@@ -347,13 +347,17 @@ test("Instagram ID and reel URL resolve to the same original in a read-only plan
     assert.ok(!method || method === "GET");
     return call(path, params);
   };
-  const result: any = await tool("plan_campaign").run(input({
+  const result = await tool("plan_campaign").run(input({
     ads: [
       { name: "By ID", instagramPost: "12345", cta: "SHOP_NOW" },
       { name: "By link", instagramPost: "https://instagram.com/reel/Sample_1?igsh=example", cta: "SHOP_NOW" },
     ],
-  }), ctx);
-  assert.deepEqual(result.summary.ads.map((ad: any) => [ad.instagramMedia, ad.permalink, ad.caption, ad.cta, ad.link]), [
+  }), ctx) as {
+    planId: string;
+    plan: unknown;
+    summary: { ads: { instagramMedia: string; permalink: string; caption: string; cta: string; link: string }[] };
+  };
+  assert.deepEqual(result.summary.ads.map((ad) => [ad.instagramMedia, ad.permalink, ad.caption, ad.cta, ad.link]), [
     [media.id, media.permalink, media.caption, "SHOP_NOW", "https://shop.example/"],
     [media.id, media.permalink, media.caption, "SHOP_NOW", "https://shop.example/"],
   ]);

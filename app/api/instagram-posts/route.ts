@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     const reference = params.get("reference");
     const result = reference === null
       ? await instagramMediaPage(call, instagram.id, params.get("after") || undefined)
-      : { data: [await resolveInstagramMedia(call, instagram.id, reference)] };
+      : { data: [await resolveInstagramMedia(call, instagram.id, reference)], paging: undefined };
     const posts = (result.data || []).map((post: InstagramMedia) => ({
       id: post.id,
       caption: post.caption,
