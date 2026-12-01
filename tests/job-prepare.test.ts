@@ -4,19 +4,22 @@ import { build } from 'esbuild';
 // prepareJob runs every createJob check without storing a job; createJob keeps storing.
 const fakes = globalThis as typeof globalThis & { prepFakes: Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
 const virtual: Record<string, string> = {
-  server: `export const meta=()=>Promise.resolve(globalThis.prepFakes.meta);`,
+  server: `export const meta=()=>Promise.resolve(globalThis.prepFakes.meta); export const connection=async()=>({cooldown:0});`,
+  media: `export const download=()=>{throw new Error('unexpected download')}; export const uploadMeta=()=>{throw new Error('unexpected upload')};`,
   'media/storage': `export const mediaStore=()=>Promise.resolve({head:async()=>({size:1})});`,
   repositories: `export const repositories=()=>Promise.resolve({jobs:globalThis.prepFakes.jobs});`,
   'recovery-source': `export const recoverySource=()=>Promise.reject(new Error('unused'));`,
   'meta-core': `export class MetaError extends Error {}; export const newStory=()=>({}); export const account=x=>x; export const id=x=>x; export const allPages=()=>[]; export const driveUrl=()=>{};`,
 };
-const result = await build({entryPoints:['lib/job-create.ts'], bundle:true, write:false, platform:'node', format:'esm', plugins:[{name:'fake-boundaries',setup(plugin){
+const result = await build({entryPoints:{create:'lib/job-create.ts',run:'lib/job-runner.ts'}, outdir:'test-bundle', bundle:true, write:false, platform:'node', format:'esm', plugins:[{name:'fake-boundaries',setup(plugin){
   plugin.onResolve({filter:/^@\/lib\/media\/storage$/},()=>({path:'media/storage',namespace:'fake'}));
-  plugin.onResolve({filter:/^@\/lib\/(server|repositories|meta-core|recovery-source)$/}, args=>({path:args.path.slice(6),namespace:'fake'}));
+  plugin.onResolve({filter:/^@\/lib\/(server|repositories|meta-core|recovery-source|media)$/}, args=>({path:args.path.slice(6),namespace:'fake'}));
   plugin.onResolve({filter:/^\.\/meta-core$/},()=>({path:'meta-core',namespace:'fake'}));
   plugin.onLoad({filter:/.*/,namespace:'fake'},args=>({contents:virtual[args.path],loader:'js'}));
 }}]});
-const mod = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
+const load = (name: string) => import(`data:text/javascript;base64,${Buffer.from(result.outputFiles.find((file) => file.path.endsWith('/' + name + '.js'))!.contents).toString('base64')}`);
+const mod = await load('create');
+const runner = await load('run');
 
 const creative = {id:'9',account_id:'act_1',object_story_spec:{page_id:'3',link_data:{link:'https://wa.me/5491100000000',message:'Hola',name:'Plan',call_to_action:{type:'WHATSAPP_MESSAGE',value:{app_destination:'WHATSAPP'}}}}};
 const adset = {id:'2',account_id:'act_1',campaign_id:'1',status:'PAUSED',destination_type:'WHATSAPP',promoted_object:{page_id:'3',whatsapp_phone_number:'5491100000000'}};
@@ -70,4 +73,51 @@ test('prepareJob and createJob reject with the same message', async () => {
   await assert.rejects(mod.prepareJob('alice', bad), /^Error: Seleccioná un creativo existente\.$/);
   await assert.rejects(mod.createJob('alice', bad), /^Error: Seleccioná un creativo existente\.$/);
   assert.deepEqual(stored, []);
+});
+
+test('Instagram planning reads ownership and execution references the original without uploading', async () => {
+  const stored = setup();
+  const calls: unknown[][] = [];
+  const input = {
+    kind: 'ad', account: 'act_1', adset: '2', name: 'Reel', source: 'instagram-post',
+    page: '3', instagram: '4', instagramMedia: '5', cta: 'SHOP_NOW', link: 'https://shop.example/',
+  };
+  const metaReads: Record<string, unknown> = {
+    '2': { ...adset, destination_type: 'WEBSITE' },
+    '3': { instagram_business_account: { id: '4' } },
+    '5': { id: '5', owner: { id: '4' } },
+    '6': { source_instagram_media_id: '5' },
+    '7': { status: 'PAUSED' },
+  };
+  fakes.prepFakes.meta = async (path: string, params: unknown, method?: string) => {
+    calls.push([path, params, method]);
+    if (path === 'act_1/adcreatives' && method === 'POST') return { id: '6' };
+    if (path === 'act_1/ads' && method === 'POST') return { id: '7' };
+    assert.equal(method, undefined);
+    assert.ok(metaReads[path]);
+    return metaReads[path];
+  };
+  const prepared = await mod.prepareJob('alice', input);
+  assert.equal(prepared.state.stage, 'creative');
+  assert.deepEqual(stored, []);
+  assert.deepEqual(calls.map(([path, , method]) => [path, method]), [['2', undefined], ['3', undefined], ['5', undefined]]);
+  await assert.rejects(mod.prepareJob('alice', { ...input, link: 'http://shop.example/' }), /HTTPS/);
+  metaReads['5'] = { id: '5', owner: { id: '99' } };
+  await assert.rejects(mod.prepareJob('alice', input), /no pertenece/);
+  assert.deepEqual(stored, []);
+
+  const job = { id: 'a'.repeat(64), kind: 'ad', status: 'ready', payload: JSON.stringify(prepared.payload), state: JSON.stringify(prepared.state) };
+  Object.assign(fakes.prepFakes.jobs, {
+    get: async () => job,
+    claim: async () => ({ kind: 'claimed', job }),
+    update: async (_id: string, _user: string, changes: object) => { Object.assign(job, changes); return true; },
+  });
+  for (let stage = 0; stage < 3; stage++) await runner.advanceJob('alice', job.id);
+  await runner.advanceJob('alice', job.id);
+  assert.equal(job.status, 'done');
+  assert.equal(JSON.parse(job.state).instagramMedia, '5');
+  assert.deepEqual(calls.filter(([, , method]) => method === 'POST'), [
+    ['act_1/adcreatives', { name: 'Reel', object_id: '3', instagram_user_id: '4', source_instagram_media_id: '5', call_to_action: { type: 'SHOP_NOW', value: { link: input.link } } }, 'POST'],
+    ['act_1/ads', { name: 'Reel', adset_id: '2', creative: { creative_id: '6' }, status: 'PAUSED' }, 'POST'],
+  ]);
 });

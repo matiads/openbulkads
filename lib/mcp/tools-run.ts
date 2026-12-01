@@ -1,3 +1,4 @@
+import { instagramIdentity, resolveInstagramMedia } from "../instagram-post";
 import { z } from "zod";
 import { account, driveUrl } from "../meta-core";
 import { CREATIVE_FIELDS, campaignKind, campaignKindLabel, describeModel, isMetaCta } from "../model";
@@ -18,10 +19,10 @@ const copyFields = { message: z.string().max(5000), title: z.string().max(200), 
 const copyOverrides = z.object(copyFields).partial().shape;
 // One ad: a Drive file (type + drive) or an existing creative. Copy fields override the common copy.
 const adItem = z.object({
-  name: adName, type: z.enum(["image", "video"]).optional(), drive: z.string().min(1).optional(), creative: metaId.optional(), adset: metaId.optional(),
+  name: adName, type: z.enum(["image", "video"]).optional(), drive: z.string().min(1).optional(), creative: metaId.optional(), instagramPost: z.string().trim().min(1).max(2048).optional(), adset: metaId.optional(),
   ...copyOverrides,
 }).strict().superRefine((a, ctx) => {
-  if (a.creative ? a.drive || a.type : !a.drive || !a.type) ctx.addIssue({ code: "custom", message: "cada anuncio lleva drive + type, o creative", path: a.creative ? ["creative"] : ["type"] });
+  if (a.instagramPost ? a.creative || a.drive || a.type : a.creative ? a.drive || a.type : !a.drive || !a.type) ctx.addIssue({ code: "custom", message: "cada anuncio lleva drive + type, creative o instagramPost", path: a.creative ? ["creative"] : ["type"] });
 });
 // The three structures of the upload form: "Usar estructura existente" (ads), "Crear conjunto nuevo" (adset), "Crear campaña nueva" (campaign).
 const PLACEMENTS = ["ads", "adset", "campaign"] as const;
@@ -50,7 +51,7 @@ const planInput = z.object({
 }).superRefine(checkStructure);
 // What execute_plan accepts, checked again after the signature as defense in depth.
 const planAd = z.object({
-  name: adName, source: z.enum(["drive", "existing"]), type: z.enum(["image", "video"]).optional(), drive: z.string().optional(), creative: metaId.optional(), adset: metaId, ...copyFields,
+  name: adName, source: z.enum(["drive", "existing", "instagram-post"]), type: z.enum(["image", "video"]).optional(), drive: z.string().optional(), creative: metaId.optional(), instagramMedia: metaId.optional(), instagramIdentity: metaId.optional(), instagramPermalink: z.string().optional(), instagramCaption: z.string().optional(), adset: metaId, ...copyFields,
 }).strict();
 const planSchema = z.object({
   version: z.literal(2), account: z.string().regex(/^act_\d+$/), modelAd: metaId, placement: z.enum(PLACEMENTS), runName: name, campaignName: name.optional(), adsetName: name.optional(),
@@ -73,7 +74,9 @@ export function runPlanPayload(plan: Plan, id: string) {
   const base = { kind: "ad", runId: id, runName: plan.runName, runTotal, account: plan.account, page: plan.page, instagram: plan.instagram, model: plan.modelCreative };
   const ads = plan.ads.map((a, i) => ({
     ...base, runIndex: i + 1 + groups.length, name: a.name, adset: a.adset, ...(groups.length ? { targetGroup: "single" } : {}), source: a.source,
-    ...(a.source === "drive" ? { mediaType: a.type, drive: a.drive } : { creative: a.creative }),
+    ...(a.source === "drive" ? { mediaType: a.type, drive: a.drive }
+      : a.source === "instagram-post" ? { instagram: a.instagramIdentity, instagramMedia: a.instagramMedia }
+      : { creative: a.creative }),
     message: a.message, title: a.title, description: a.description, link: a.link, urlTags: a.urlTags, cta: a.cta,
   }));
   return {
@@ -127,6 +130,7 @@ export const runTools: McpTool<McpContext>[] = [
             type: "object",
             properties: {
               name: { type: "string" }, type: { type: "string", enum: ["image", "video"] }, drive: { type: "string", description: "Link de archivo de Drive (list_drive_folder)" },
+              instagramPost: { type: "string", description: "ID del medio o enlace de Instagram /p/ o /reel/" },
               creative: { type: "string", description: "ID de un creativo existente, en lugar de drive" }, adset: { type: "string", description: "Sólo placement ads: conjunto de este anuncio" },
               message: { type: "string" }, title: { type: "string" }, description: { type: "string" }, link: { type: "string" }, urlTags: { type: "string" }, cta: { type: "string" },
             },
@@ -153,17 +157,33 @@ export const runTools: McpTool<McpContext>[] = [
       if (!model.page) throw new Error("El anuncio modelo no informa la Página. Elegí otro anuncio modelo.");
       const common = { message: model.copy.message, title: model.copy.title, description: model.copy.description, link: model.copy.link, urlTags: model.copy.urlTags, cta: model.copy.cta };
       for (const k of Object.keys(common) as (keyof typeof common)[]) if (input[k] !== undefined) common[k] = input[k] as string;
+      const instagram = input.ads.some((ad) => ad.instagramPost)
+        ? (await instagramIdentity(session.call, model.page)).id
+        : model.instagram;
       const created = now();
       const plan: Plan = {
         version: 2, account: target, modelAd: input.modelAd, placement: input.placement,
         runName: input.placement === "campaign" ? input.campaignName! : `${v.campaign.name} · ${input.ads.length} anuncio${input.ads.length === 1 ? "" : "s"}`,
         ...(input.placement === "campaign" ? { campaignName: input.campaignName } : {}), ...(input.placement !== "ads" ? { adsetName: input.adsetName } : {}),
         modelCampaign: v.campaign.id, modelAdset: v.adset.id, targetAdset: input.placement === "ads" ? input.targetAdset || v.adset.id : v.adset.id, modelCreative: model.creativeId, page: model.page, instagram: model.instagram,
-        ads: input.ads.map((a) => ({
-          name: a.name, source: a.creative ? "existing" as const : "drive" as const, ...(a.creative ? { creative: a.creative } : { type: a.type, drive: a.drive }),
-          // A new adset is a copy of the model adset (same destination and identity), so ads are validated against it.
-          adset: input.placement === "ads" ? a.adset || input.targetAdset || v.adset.id : v.adset.id,
-          message: a.message ?? common.message, title: a.title ?? common.title, description: a.description ?? common.description, link: a.link ?? common.link, urlTags: a.urlTags ?? common.urlTags, cta: a.cta ?? common.cta,
+        ads: await Promise.all(input.ads.map(async (a) => {
+          const adset = input.placement === "ads" ? a.adset || input.targetAdset || v.adset.id : v.adset.id;
+          if (a.instagramPost) {
+            if (a.message || a.title || a.description || a.urlTags) throw new Error("La publicación original conserva su texto.");
+            const post = await resolveInstagramMedia(session.call, instagram, a.instagramPost);
+            return {
+              name: a.name, source: "instagram-post" as const, adset,
+              instagramMedia: post.id, instagramIdentity: instagram, ...(post.permalink ? { instagramPermalink: post.permalink } : {}), ...(post.caption ? { instagramCaption: post.caption } : {}),
+              message: "", title: "", description: "", urlTags: "",
+              link: a.link ?? input.link ?? "", cta: a.cta ?? input.cta ?? "LEARN_MORE",
+            };
+          }
+          return {
+            name: a.name, source: a.creative ? "existing" as const : "drive" as const, ...(a.creative ? { creative: a.creative } : { type: a.type, drive: a.drive }),
+            // New adsets copy the model adset, which also supplies the validation target.
+            adset,
+            message: a.message ?? common.message, title: a.title ?? common.title, description: a.description ?? common.description, link: a.link ?? common.link, urlTags: a.urlTags ?? common.urlTags, cta: a.cta ?? common.cta,
+          };
         })),
         createdAt: new Date(created).toISOString(), expiresAt: new Date(created + PLAN_TTL_MS).toISOString(),
       };
@@ -191,7 +211,7 @@ export const runTools: McpTool<McpContext>[] = [
           status: "PAUSED",
           images: plan.ads.filter((a) => a.type === "image").length, videos: plan.ads.filter((a) => a.type === "video").length, existing: plan.ads.filter((a) => a.source === "existing").length,
           cta: common.cta, link: common.link, identity: { page: plan.page, instagram: plan.instagram },
-          ads: plan.ads.map((a) => ({ name: a.name, source: a.source, ...(a.type ? { type: a.type } : {}), adset: plan.placement === "ads" ? a.adset : "nuevo", cta: a.cta, link: a.link })),
+          ads: plan.ads.map((a) => ({ name: a.name, source: a.source, ...(a.type ? { type: a.type } : {}), adset: plan.placement === "ads" ? a.adset : "nuevo", cta: a.cta, link: a.link, ...(a.instagramMedia ? { instagram: a.instagramIdentity, instagramMedia: a.instagramMedia, permalink: a.instagramPermalink, caption: a.instagramCaption } : {}) })),
         },
         plan,
       };
@@ -226,7 +246,7 @@ export const runTools: McpTool<McpContext>[] = [
         const job = jobs.find((candidate) => candidate.kind === "ad" && candidate.payload.runIndex === planned.runIndex);
         if (!job) return { name: planned.name, status: "pending" };
         const s = job.state || {};
-        return { name: planned.name, status: job.status, ...(s.adId ? { adId: s.adId } : {}), ...(job.status !== "done" && s.stage ? { stage: s.stage } : {}), ...(job.status !== "done" && s.note ? { note: s.note } : {}), ...(s.error ? { error: s.error } : {}) };
+        return { name: planned.name, status: job.status, ...(s.adId ? { adId: s.adId } : {}), ...(s.instagramMedia ? { instagramMedia: s.instagramMedia, cta: s.cta, link: s.link, metaStatus: s.metaStatus } : {}), ...(job.status !== "done" && s.stage ? { stage: s.stage } : {}), ...(job.status !== "done" && s.note ? { note: s.note } : {}), ...(s.error ? { error: s.error } : {}) };
       });
       const all = [...structure, ...ads];
       const active = all.some((job) => ["ready", "working", "waiting"].includes(job.status));
