@@ -121,3 +121,23 @@ test('Instagram planning reads ownership and execution references the original w
     ['act_1/ads', { name: 'Reel', adset_id: '2', creative: { creative_id: '6' }, status: 'PAUSED' }, 'POST'],
   ]);
 });
+
+test('sharing one reader keeps the Meta reads of a load flat as ads are added', async () => {
+  const { createReadMemo } = await import('../lib/meta-read-memo');
+  const load = async (count: number, share: boolean) => {
+    setup();
+    let reads = 0;
+    const counted = async (path: string) => { reads++; return path === '2' ? adset : creative; };
+    const reader = share ? createReadMemo(60_000)(counted) : counted;
+    const ads = Array.from({ length: count }, (_, i) => ({ ...ad('WHATSAPP_MESSAGE'), name: `ad ${i}`, source: 'upload', mediaType: 'image', creative: undefined, uploadKey: `alice/${i}` }));
+    // Planning validates each ad twice, then the run stores each one.
+    for (const item of [...ads, ...ads]) await mod.prepareJob('alice', item, reader);
+    for (const item of ads) await mod.createJob('alice', item, undefined, reader);
+    return reads;
+  };
+  const [plain3, shared3, shared20] = [await load(3, false), await load(3, true), await load(20, true)];
+  console.log(`reads: 3 ads without sharing ${plain3}, sharing ${shared3}; 20 ads sharing ${shared20}`);
+  assert.equal(shared3, 2);
+  assert.equal(shared20, 2);
+  assert.ok(plain3 >= 18);
+});

@@ -234,8 +234,11 @@ test("retry_run resumes an existing run on the server", async () => {
 });
 
 test("there is no tool that activates, deletes or edits live objects", async () => {
-  const { mcpTools } = await import("../lib/mcp/server");
-  assert.deepEqual(mcpTools.map((t) => t.name).sort(), ["execute_plan", "get_ad", "get_run", "list_accounts", "list_ads", "list_campaigns", "list_drive_folder", "plan_campaign", "retry_run"]);
+  const { mcpTools, toolsFor } = await import("../lib/mcp/server");
+  assert.deepEqual(toolsFor("approver").map((t) => t.name), ["get_run", "approve_run"]);
+  assert.equal(toolsFor("operator").some((t) => t.name === "approve_run"), false);
+  assert.deepEqual(toolsFor(undefined), []);
+  assert.deepEqual(mcpTools.map((t) => t.name).sort(), ["execute_plan", "get_ad", "get_limits", "get_run", "list_accounts", "list_ads", "list_campaigns", "list_drive_folder", "plan_campaign", "retry_run"]);
 });
 
 import { createHmac } from "node:crypto";

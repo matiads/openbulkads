@@ -6,6 +6,7 @@ import { CREATIVE_FIELDS, CTAS, campaignKind, describeModel, promotedObjectFromC
 import { buildCampaignParams, buildAdSetParams, validateSets, BID_STRATEGIES } from "@/lib/campaign-build";
 import { instagramIdentity, resolveInstagramMedia, INSTAGRAM_WEB_CTAS, supportsInstagramWebDestination } from "@/lib/instagram-post";
 import type { RunApproval } from "@/lib/run-approval";
+import { createReadMemo } from "@/lib/meta-read-memo";
 import { z } from "zod";
 import { meta } from "@/lib/server";
 import { mediaStore } from "@/lib/media/storage";
@@ -115,17 +116,19 @@ const campaignSchema = z.object({
   targeting: targetingSchema.optional(),
   sets: z.array(campaignSetSchema).min(1).max(20),
 });
+type MetaReader = Awaited<ReturnType<typeof meta>>;
 // Validates one owner-scoped job without storing it: parse, Meta reads and every check.
 // Used by createJob and by MCP plans, so both reject exactly the same input.
-export async function prepareJob(user: string, input: any) {
-  const call = await meta(user);
+// Reads are remembered only for this validation unless the caller shares a longer-lived reader.
+export async function prepareJob(user: string, input: any, reader?: MetaReader) {
+  const call = reader ?? createReadMemo(60_000)(await meta(user));
   const p: any = input.kind === "campaign" ? campaignSchema.parse(input) : input.kind === "template" ? templateSchema.parse(input) : input.kind === "adset-copy" ? adsetCopySchema.parse(input) : input.kind === "run-plan" ? runPlanSchema.parse(input) : adSchema.parse(input);
   p.account = account(p.account);
   let state: any = {}, initialStatus = "ready";
   if (p.kind === "run-plan") {
     for (const ad of p.ads) {
       if (account(ad.account) !== p.account) throw new Error("La cuenta del anuncio no coincide con la carga.");
-      await prepareJob(user, ad);
+      await prepareJob(user, ad, call);
     }
     state = { stage: "planned" };
     initialStatus = "done";
@@ -244,8 +247,8 @@ export async function prepareJob(user: string, input: any) {
   return { payload: p, state, status: initialStatus };
 }
 // Validates and stores one owner-scoped job. Shared by POST /api/jobs and server-side runs.
-export async function createJob(user: string, input: any, approval?: RunApproval) {
-  const { payload: p, state, status } = await prepareJob(user, input);
+export async function createJob(user: string, input: any, approval?: RunApproval, reader?: MetaReader) {
+  const { payload: p, state, status } = await prepareJob(user, input, reader);
   if (approval && p.kind !== "run-plan") throw new Error("Sólo se pueden aprobar planes.");
   const initialStatus = approval ? "pending_approval" : status;
   if (approval) Object.assign(state, { stage: "pending_approval", approval });

@@ -27,11 +27,13 @@ export async function listRunJobs(user: string, runId: string): Promise<RunJob[]
 }
 
 async function defaultDeps(): Promise<RunDeps> {
-  const [{ createJob }, { advanceJob }] = await Promise.all([import("./job-create"), import("./job-runner")]);
+  const [{ createJob }, { advanceJob }, { meta }, { createReadMemo }] = await Promise.all([import("./job-create"), import("./job-runner"), import("./server"), import("./meta-read-memo")]);
+  // Ads of one run share their adset and model: check each once, not once per ad.
+  const remember = createReadMemo(2 * 60_000);
   return {
     listRunJobs,
     authorize: (user, plan) => import("./run-approval").then(({ authorizeRun }) => authorizeRun(user, plan)),
-    createJob,
+    createJob: async (user, payload) => createJob(user, payload, undefined, remember(await meta(user))),
     advanceJob: (user, jobId, retry) => advanceJob(user, jobId, retry),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   };

@@ -4,7 +4,7 @@ import { build } from "esbuild";
 
 // Bundle the real route with fake tool context so no database or Meta call is made.
 const virtual: Record<string, string> = {
-  "mcp/server": `export const mcpTools=[{name:'whoami',description:'d',inputSchema:{type:'object'},run:async(_a,ctx)=>({user:(await ctx.resolve()).user})}]; export const mcpContext=()=>({resolve:async()=>{globalThis.mcpResolved=(globalThis.mcpResolved||0)+1;return {user:'alice'};}});`,
+  "mcp/server": `export const toolsFor=(role)=>[{name:'whoami',description:'d',inputSchema:{type:'object'},run:async(_a,ctx)=>({role,user:(await ctx.resolve()).user})}]; export const mcpContext=()=>({resolve:async()=>{globalThis.mcpResolved=(globalThis.mcpResolved||0)+1;return {user:'alice'};}});`,
 };
 const result = await build({ entryPoints: ["app/api/mcp/route.ts"], bundle: true, write: false, platform: "node", format: "esm", packages: "external", plugins: [{ name: "fake", setup(plugin) {
   plugin.onResolve({ filter: /^@\/lib\/mcp\/server$/ }, () => ({ path: "mcp/server", namespace: "fake" }));
@@ -39,7 +39,18 @@ test("an authorized tools/call runs the tool for the configured owner", async ()
   process.env.MCP_TOKEN = TOKEN;
   const res = await post({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "whoami", arguments: {} } });
   assert.equal(res.status, 200);
-  assert.deepEqual((await res.json()).result.structuredContent, { user: "alice" });
+  assert.deepEqual((await res.json()).result.structuredContent, { role: "operator", user: "alice" });
+});
+
+test("the approver key gets its own role, and never when it repeats the operator key", async () => {
+  process.env.MCP_TOKEN = TOKEN;
+  process.env.MCP_APPROVER_TOKEN = "a".repeat(40);
+  const call = { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "whoami", arguments: {} } };
+  assert.equal((await (await post(call, { authorization: `Bearer ${"a".repeat(40)}` })).json()).result.structuredContent.role, "approver");
+  process.env.MCP_APPROVER_TOKEN = TOKEN;
+  assert.equal((await (await post(call)).json()).result.structuredContent.role, "operator");
+  delete process.env.MCP_APPROVER_TOKEN;
+  assert.equal((await post(call, { authorization: `Bearer ${"a".repeat(40)}` })).status, 401);
 });
 
 test("notifications are accepted with 202, bad JSON is a parse error and batches are rejected", async () => {

@@ -1,6 +1,7 @@
 import {runtime} from './runtime/bindings';
 import {repositories} from './repositories';
 import {graph,MetaError} from './meta-core';
+import {pace,recordUsage} from './meta-pace';
 import {isSameOriginWrite} from './write-origin';
 export {runtime};
 // Identity is resolved exclusively through Better Auth sessions.
@@ -9,7 +10,7 @@ export async function owner(r:Request,write=false){const user=await currentUser(
 async function key(){if(!runtime.TOKEN_ENCRYPTION_KEY)throw new Error('Falta la clave de cifrado del servidor.');return crypto.subtle.importKey('raw',Uint8Array.from(atob(runtime.TOKEN_ENCRYPTION_KEY),c=>c.charCodeAt(0)),'AES-GCM',false,['encrypt','decrypt']);}
 export async function encrypt(token:string){const iv=crypto.getRandomValues(new Uint8Array(12));const data=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await key(),new TextEncoder().encode(token)));return JSON.stringify({iv:btoa(String.fromCharCode(...iv)),data:btoa(String.fromCharCode(...data))});}
 export async function connection(user:string){const row=await (await repositories()).connections.get(user);if(!row)throw new MetaError('Conectá tu token de Meta.',401);const token=await decrypt(row.token);return {token,name:row.name,cooldown:Number(row.cooldown)};}
-export async function meta(user:string){const c=await connection(user);return async(path:string,p:Record<string,any>={},method='GET')=>{const latest=await (await repositories()).connections.get(user);const wait=Math.ceil((Number(latest?.cooldown)-Date.now())/1000);if(wait>0)throw new MetaError(`Meta necesita una pausa. Probá en ${wait} segundos.`,429,'',false,wait);return graph(c.token,path,p,method,async seconds=>{await (await repositories()).connections.setCooldown(user,Date.now()+seconds*1000);});};}
+export async function meta(user:string){const c=await connection(user);return async(path:string,p:Record<string,any>={},method='GET')=>{await pace(user);const latest=await (await repositories()).connections.get(user);const wait=Math.ceil((Number(latest?.cooldown)-Date.now())/1000);if(wait>0)throw new MetaError(`Meta necesita una pausa. Probá en ${wait} segundos.`,429,'',false,wait);return graph(c.token,path,p,method,async seconds=>{await (await repositories()).connections.setCooldown(user,Date.now()+seconds*1000);},percent=>recordUsage(user,percent));};}
 export function json(v:any,status=200){return Response.json(v,{status,headers:{'Cache-Control':'no-store'}});}
 // Database and network failures can carry SQL, parameters or internal addresses: log them, never return them.
 function isInternalError(error:unknown):boolean{if(!error||typeof error!=='object')return false;const e=error as Record<string,unknown>;return 'query' in e||'severity' in e||'syscall' in e||error instanceof AggregateError||(typeof e.message==='string'&&e.message.startsWith('Failed query'));}

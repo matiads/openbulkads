@@ -6,6 +6,9 @@ import { filterAccounts } from "../account-selection";
 import type { McpTool } from "./protocol";
 import type { McpContext } from "./context";
 
+// The same fields in every read of a model ad, so plan_campaign reuses what get_ad already read.
+export const MODEL_AD_FIELDS = `id,name,status,account_id,campaign{id,name,objective,status,daily_budget,lifetime_budget},adset{id,name,status,optimization_goal,destination_type,promoted_object,daily_budget,lifetime_budget},creative{${CREATIVE_FIELDS}}`;
+
 const metaId = z.string().regex(/^\d+$/, "debe ser un ID numérico de Meta");
 const accountId = z.string().regex(/^(act_)?\d+$/, "debe ser un ID de cuenta (act_123 o 123)");
 
@@ -25,6 +28,15 @@ const budgets = (o: { daily_budget?: string; lifetime_budget?: string }) => ({
 
 export const readTools: McpTool<McpContext>[] = [
   {
+    name: "get_limits",
+    description: "Estado conocido de los límites de Meta, sin consultar a Meta. Si pausedSeconds es mayor que 0, esperá ese tiempo antes de cualquier otra herramienta.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    async run(_args, ctx) {
+      const { limits } = await ctx.resolve();
+      return limits ? await limits() : { pausedSeconds: 0 };
+    },
+  },
+  {
     name: "list_accounts",
     description: "Lista las cuentas publicitarias de Meta habilitadas en OpenBulkAds (las elegidas en Configuración).",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -38,40 +50,46 @@ export const readTools: McpTool<McpContext>[] = [
   },
   {
     name: "list_campaigns",
-    description: "Lista campañas de una cuenta. Los presupuestos están en la moneda de la cuenta (no en centavos). Usá search para filtrar por nombre.",
+    description: "Lista campañas de una cuenta. Los presupuestos están en la moneda de la cuenta (no en centavos). Usá siempre search con parte del nombre: evita recorrer la cuenta. more: true indica que hay más resultados.",
     inputSchema: {
       type: "object",
       properties: {
         account: { type: "string", description: "ID de la cuenta, por ejemplo act_900000000000001" },
         search: { type: "string", description: "Texto a buscar en el nombre (sin distinguir mayúsculas)" },
-        limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+        limit: { type: "integer", minimum: 1, maximum: 100, default: 25 },
       },
       required: ["account"],
       additionalProperties: false,
     },
     async run(args, ctx) {
-      const input = parseArgs(z.object({ account: accountId, search: z.string().optional(), limit: z.number().int().min(1).max(200).default(50) }), args);
+      const input = parseArgs(z.object({ account: accountId, search: z.string().optional(), limit: z.number().int().min(1).max(100).default(25) }), args);
       const { call, selectedAccounts } = await ctx.resolve();
       requireMcpAccount(await selectedAccounts(), input.account);
-      const data = await allPages((p) => call(account(input.account) + "/campaigns", p), { fields: "id,name,objective,status,daily_budget,lifetime_budget" });
+      // One page, filtered by Meta: a full listing of a large account is what exhausts its limit.
+      const page = await call(account(input.account) + "/campaigns", {
+        fields: "id,name,objective,status,daily_budget,lifetime_budget", limit: input.limit,
+        ...(input.search ? { filtering: [{ field: "name", operator: "CONTAIN", value: input.search }] } : {}),
+      });
+      const data = page.data || [];
       const needle = (input.search || "").toLowerCase();
       const matches = data.filter((c: any) => !needle || String(c.name).toLowerCase().includes(needle)); // eslint-disable-line @typescript-eslint/no-explicit-any
-      return { total: matches.length, campaigns: matches.slice(0, input.limit).map((c: any) => ({ id: c.id, name: c.name, objective: c.objective, status: c.status, ...budgets(c) })) }; // eslint-disable-line @typescript-eslint/no-explicit-any
+      return { ...(page.paging?.next ? { more: true } : {}), campaigns: matches.slice(0, input.limit).map((c: any) => ({ id: c.id, name: c.name, objective: c.objective, status: c.status, ...budgets(c) })) }; // eslint-disable-line @typescript-eslint/no-explicit-any
     },
   },
   {
     name: "list_ads",
-    description: "Lista los anuncios de una campaña con su conjunto, para elegir un anuncio modelo.",
-    inputSchema: { type: "object", properties: { campaign: { type: "string", description: "ID de la campaña" } }, required: ["campaign"], additionalProperties: false },
+    description: "Lista los anuncios de un conjunto (preferido, consulta menos) o de una campaña, para elegir un anuncio modelo. Trae hasta 50; more: true indica que hay más.",
+    inputSchema: { type: "object", properties: { adset: { type: "string", description: "ID del conjunto" }, campaign: { type: "string", description: "ID de la campaña" } }, additionalProperties: false },
     async run(args, ctx) {
-      const input = parseArgs(z.object({ campaign: metaId }), args);
+      const input = parseArgs(z.object({ campaign: metaId.optional(), adset: metaId.optional() }).refine((v) => Boolean(v.campaign) !== Boolean(v.adset), "pasá campaign o adset, uno solo"), args);
+      const parent = (input.adset || input.campaign) as string;
       const { call, selectedAccounts } = await ctx.resolve();
       const allowed = await selectedAccounts();
       if (!allowed.length) requireMcpAccount(allowed, "");
-      const campaign = await call(input.campaign, { fields: "account_id" });
-      requireMcpAccount(allowed, campaign.account_id);
-      const data = await allPages((p) => call(input.campaign + "/ads", p), { fields: "id,name,status,adset{id,name}" });
-      return { ads: data.map((a: any) => ({ id: a.id, name: a.name, status: a.status, adset: { id: a.adset?.id, name: a.adset?.name } })) }; // eslint-disable-line @typescript-eslint/no-explicit-any
+      const owner = await call(parent, { fields: "account_id" });
+      requireMcpAccount(allowed, owner.account_id);
+      const page = await call(parent + "/ads", { fields: "id,name,status,adset{id,name}", limit: 50 });
+      return { ...(page.paging?.next ? { more: true } : {}), ads: (page.data || []).map((a: any) => ({ id: a.id, name: a.name, status: a.status, adset: { id: a.adset?.id, name: a.adset?.name } })) }; // eslint-disable-line @typescript-eslint/no-explicit-any
     },
   },
   {
@@ -86,7 +104,7 @@ export const readTools: McpTool<McpContext>[] = [
       const ownership = await call(input.ad, { fields: "account_id" });
       requireMcpAccount(allowed, ownership.account_id);
       const v = await call(input.ad, {
-        fields: `id,name,status,account_id,campaign{id,name,objective,status,daily_budget,lifetime_budget},adset{id,name,status,optimization_goal,destination_type,promoted_object,daily_budget,lifetime_budget},creative{${CREATIVE_FIELDS}}`,
+        fields: MODEL_AD_FIELDS,
       });
       const model = describeModel(v.creative || {});
       return {

@@ -1,6 +1,6 @@
 import { mcpAccess } from "@/lib/mcp/auth";
 import { handleMessage, rpcError } from "@/lib/mcp/protocol";
-import { mcpTools, mcpContext } from "@/lib/mcp/server";
+import { toolsFor, mcpContext } from "@/lib/mcp/server";
 
 // Stateless MCP (Streamable HTTP, JSON responses only). Guarded by MCP_TOKEN; see docs/mcp.md.
 export async function POST(r: Request) {
@@ -15,7 +15,7 @@ export async function POST(r: Request) {
     return Response.json(rpcError(null, -32700, "Parse error"), { status: 400 });
   }
   if (Array.isArray(message)) return Response.json(rpcError(null, -32600, "Batch requests are not supported"), { status: 400 });
-  const response = await handleMessage(message, mcpTools, mcpContext());
+  const response = await handleMessage(message, toolsFor(access.role), mcpContext());
   if (response === null) return new Response(null, { status: 202 });
   return Response.json(response, { headers: { "Cache-Control": "no-store" } });
 }

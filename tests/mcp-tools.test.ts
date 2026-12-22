@@ -32,7 +32,9 @@ test("list_campaigns filters by name, converts budgets from minor units and caps
   ] } });
   const result: any = await tool("list_campaigns").run({ account: "1", search: "remera" }, ctx); // eslint-disable-line @typescript-eslint/no-explicit-any
   assert.equal(calls[0][0], "act_1/campaigns");
-  assert.deepEqual(result, { total: 1, campaigns: [{ id: "10", name: "Ventas - Remera Térmica", objective: "OUTCOME_SALES", status: "ACTIVE", dailyBudget: 10000 }] });
+  assert.deepEqual(calls[0][1].filtering, [{ field: "name", operator: "CONTAIN", value: "remera" }]);
+  assert.equal(calls[0][1].limit, 25);
+  assert.deepEqual(result, { campaigns: [{ id: "10", name: "Ventas - Remera Térmica", objective: "OUTCOME_SALES", status: "ACTIVE", dailyBudget: 10000 }] });
   await assert.rejects(tool("list_campaigns").run({}, ctx), /account/);
 });
 

@@ -144,6 +144,8 @@ Las variables están documentadas en [`.env.example`](.env.example). Las princip
 | `NEXT_PUBLIC_MEDIA_LIMIT_MB` | no | Límite de tamaño por archivo en MB (default 250). Cambiarlo requiere reconstruir. |
 | `MCP_TOKEN` | no | Activa el servidor MCP en `/api/mcp`: secreto de 32+ caracteres que el cliente manda como Bearer. Sin él, el endpoint queda apagado. Ver [docs/mcp.md](docs/mcp.md). |
 | `MCP_OWNER_EMAIL` | con `MCP_TOKEN` | Usuario de OpenBulkAds cuyo token de Meta usa el MCP. |
+| `MCP_APPROVER_TOKEN` | no | Segundo secreto, distinto de `MCP_TOKEN`, para aprobar cargas desde un chat. |
+| `MCP_FILES_ROOT` | no | Carpeta absoluta desde la que el agente puede subir archivos. |
 
 ### Desarrollo local
 
