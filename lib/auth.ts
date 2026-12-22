@@ -19,6 +19,13 @@ export function betterAuthEnv(env: NodeJS.ProcessEnv = process.env): { secret?: 
 // Public self-registration is closed; users are provisioned through the admin CLI.
 export const authOptions = {
   emailAndPassword: { enabled: true, disableSignUp: true },
+  // Explicit so a password cannot be guessed at full speed in any mode.
+  rateLimit: {
+    enabled: true,
+    window: 10,
+    max: 100,
+    customRules: { '/sign-in/email': { window: 60, max: 5 } },
+  },
   plugins: [admin()],
 };
 

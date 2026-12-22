@@ -19,6 +19,7 @@
     "test:db": "node --experimental-strip-types --test tests/postgres-schema.test.ts tests/postgres-repositories.test.ts tests/postgres-media-references.test.ts tests/simple-routes.test.ts && node --experimental-strip-types scripts/db-check.mjs",
     "test:large-media": "node scripts/test-large-media.mjs",
     "admin:create": "node --experimental-strip-types scripts/create-admin.mjs",
+    "admin:set-password": "node --experimental-strip-types scripts/set-admin-password.mjs",
     "media:cleanup": "node scripts/media-cleanup.mjs",
     "backup": "node scripts/backup-ops.mjs backup",
     "restore": "node scripts/backup-ops.mjs restore"
@@ -27,7 +28,7 @@
     "@base-ui/react": "^1.7.0",
     "@hookform/resolvers": "^5.7.1",
     "@shadcn/react": "^0.3.0",
-    "better-auth": "^1.7.7",
+    "better-auth": "^1.7.31",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "cmdk": "^1.1.1",
@@ -49,7 +50,7 @@
     "sonner": "^2.0.8",
     "tailwind-merge": "3.6.0",
     "vaul": "^1.1.2",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.2.1",
