@@ -237,7 +237,7 @@ test("only the approver key with the switch on can turn ads on or off; nothing d
   const { mcpTools, toolsFor } = await import("../lib/mcp/server");
   assert.deepEqual(toolsFor("approver", {}).map((t) => t.name), ["get_run", "approve_run"]);
   const on = { MCP_STATUS_CHANGES: "true" };
-  assert.deepEqual(toolsFor("approver", on).map((t) => t.name).sort(), ["activate_ads", "approve_run", "get_change", "get_limits", "get_run", "list_accounts", "list_ads", "list_campaigns", "pause_ads", "preview_activation"]);
+  assert.deepEqual(toolsFor("approver", on).map((t) => t.name).sort(), ["activate_ads", "approve_run", "check_delivery", "get_change", "get_limits", "get_run", "list_accounts", "list_ads", "list_campaigns", "pause_ads", "preview_activation", "review_activation"]);
   assert.deepEqual(toolsFor("operator", on), mcpTools);
   assert.equal(toolsFor("operator").some((t) => t.name === "approve_run"), false);
   assert.deepEqual(toolsFor(undefined), []);

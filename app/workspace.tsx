@@ -125,7 +125,7 @@ function statusChangeSummary(job: any): RunSummary {
   // Same rule as describeChange: no news for five minutes past any wait means the server was cut off midway.
   const interrupted = job.status === "applying" && Date.now() > Math.max(Number(job.updated), job.state?.waitUntil || 0) + 5 * 60_000;
   const badgeKey = job.status === "done" ? "done" : job.status === "failed" ? (completed ? "partial" : "failed") : job.status === "uncertain" || interrupted ? "review" : job.status === "applying" ? "working" : "pending";
-  const badgeText = badgeKey === "done" ? "Completada" : badgeKey === "partial" ? "Parcial" : badgeKey === "failed" ? "Con errores" : badgeKey === "review" ? "Revisar en Meta" : badgeKey === "working" ? "En ejecución" : expired ? "Venció sin aprobar" : "Por aprobar en el chat";
+  const badgeText = badgeKey === "done" ? "Completada" : badgeKey === "partial" ? "Parcial" : job.state?.stage === "blocked" ? "Frenada por la revisión" : badgeKey === "failed" ? "Con errores" : badgeKey === "review" ? "Revisar en Meta" : badgeKey === "working" ? "En ejecución" : expired ? "Venció sin aprobar" : job.state?.stage === "needs_review" ? "En revisión" : "Por aprobar en el chat";
   const bucket = badgeKey === "done" ? "done" : badgeKey === "review" ? "review" : badgeKey === "failed" || badgeKey === "partial" ? "failed" : "progress";
   return { completed, expected: job.payload?.targets?.length || items.length, current: job, badgeKey, badgeText, bucket, canResume: false };
 }
@@ -133,6 +133,7 @@ const statusLevel: Record<string, string> = { ad: "Anuncio", adset: "Conjunto", 
 const statusResult: Record<string, { key: string; text: string }> = {
   done: { key: "done", text: "Hecho" }, failed: { key: "failed", text: "Con error" }, uncertain: { key: "review", text: "Revisar" }, skipped: { key: "pending", text: "Sin tocar" }, pending: { key: "pending", text: "Pendiente" },
 };
+const reviewIcon: Record<string, string> = { ok: "🟢", warn: "🟡", stop: "🔴", info: "⚪" };
 function StatusChangeDetail({ job }: { job: any }) {
   const items: any[] = job.state?.items || (job.payload?.targets || []).map((target: any) => ({ ...target, result: "pending" }));
   return (
@@ -152,6 +153,14 @@ function StatusChangeDetail({ job }: { job: any }) {
           </div>
         ))}
       </div>
+      {Array.isArray(job.state?.review?.contents) && job.state.review.contents.map((ad: any, i: number) => (
+        <div className="inspector-ad" key={`review-${ad.id}`}>
+          <div className="inspector-ad-body">
+            <strong>Revisión: {ad.name}</strong>
+            {(job.state.review.checks[i] || []).map((check: any) => <small key={check.name}>{reviewIcon[check.level]} {check.name}: {check.note}</small>)}
+          </div>
+        </div>
+      ))}
     </section>
   );
 }

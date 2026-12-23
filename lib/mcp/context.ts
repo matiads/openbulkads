@@ -49,8 +49,8 @@ export function serverContext(): McpContext {
   return {
     resolve() {
       session ||= (async () => {
-        const [{ meta, runtime, connection }, { mcpStatus, ownerFromEnv }, { createJob, prepareJob }, { listRunJobs }, { scheduleRun }, { prepareRunStart }, { mediaStore }, { currentUsage }, { repositories }, { after }] = await Promise.all([
-          import("../server"), import("./scope"), import("../job-create"), import("../run-executor"), import("../schedule-run"), import("../run-approval"), import("../media/storage"), import("../meta-pace"), import("../repositories"), import("next/server.js"),
+        const [{ meta, runtime, connection }, { mcpStatus, ownerFromEnv }, { createJob, prepareJob }, { listRunJobs }, { scheduleRun }, { prepareRunStart }, { mediaStore }, { currentUsage }, { repositories }, { after }, { openLink }] = await Promise.all([
+          import("../server"), import("./scope"), import("../job-create"), import("../run-executor"), import("../schedule-run"), import("../run-approval"), import("../media/storage"), import("../meta-pace"), import("../repositories"), import("next/server.js"), import("../public-link"),
         ]);
         const user = await ownerFromEnv();
         const direct = await meta(user);
@@ -71,6 +71,7 @@ export function serverContext(): McpContext {
             user,
             // Reads skip the memory; writes go through it so list_ads forgets the old state.
             call: (path, params, method = "GET") => (method === "GET" ? direct : call)(path, params, method),
+            openLink: (link) => openLink(link),
             jobs: (await repositories()).jobs,
             now: Date.now,
             sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

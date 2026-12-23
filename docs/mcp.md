@@ -31,9 +31,15 @@ Quien se conecta con `MCP_APPROVER_TOKEN` ve `get_run` y `approve_run` (y, con `
 
 ### Encender y apagar anuncios
 
-Con `MCP_STATUS_CHANGES=true`, la clave aprobadora suma `pause_ads`, `preview_activation`, `activate_ads` y `get_change`, más las lecturas para encontrar un anuncio (`get_limits`, `list_accounts`, `list_campaigns`, `list_ads`). La clave operadora nunca las ve.
+Con `MCP_STATUS_CHANGES=true`, la clave aprobadora suma `pause_ads`, `preview_activation`, `review_activation`, `activate_ads`, `check_delivery` y `get_change`, más las lecturas para encontrar un anuncio (`get_limits`, `list_accounts`, `list_campaigns`, `list_ads`). La clave operadora nunca las ve.
 
 - **Apagar** se hace en el momento, sobre anuncios (no campañas ni conjuntos).
+- **Antes de encender** cada anuncio pasa una revisión, sea del tipo que sea: sitio web, WhatsApp, Instagram, Messenger, varios canales, formulario, llamadas, app, tienda o interacción; con imagen, video, carrusel, catálogo, varias versiones o publicación existente.
+  - `preview_activation` revisa estado en Meta, destino, página de destino, mensaje inicial, formulario, duplicados del conjunto y presupuesto. Si algo queda en 🔴 responde `blocked` y no hay nada para aprobar.
+  - `review_activation` recibe lo que el agente vio en cada imagen y si todo habla del mismo producto. Sin este paso no se puede encender. El servidor no puede comprobar que el agente miró de verdad.
+  - 🟡 lo decide el titular. Lo que no se pudo comprobar, o un tipo de anuncio desconocido, queda en 🟡, nunca en verde. ⚪ no aplica o no hay con qué comparar.
+  - Las páginas de destino se abren desde el servidor, sólo si son públicas y por HTTPS. No gasta límites de Meta.
+- **Media hora después**, `check_delivery` consulta a Meta una sola vez si los anuncios salieron. No apaga nada.
 - **Encender** exige una vista previa guardada en el servidor, que vence a las 2 horas y se usa una sola vez. Muestra cuenta, campaña, conjunto, presupuesto y los demás anuncios que también empezarían a salir. Justo antes de encender se vuelve a leer todo: si algo de lo mostrado cambió, no se enciende nada.
 - Si la campaña o el conjunto están en pausa, se incluyen en la vista previa y se encienden al final. Con `withParents: false` se enciende sólo el anuncio.
 - Son hasta 20 anuncios por pedido. Un pedido de apagar frena cualquier encendido en curso de esa cuenta.

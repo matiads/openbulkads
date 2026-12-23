@@ -10,12 +10,13 @@ const REVIEW: Record<string, string> = {
   DISAPPROVED: "Meta lo rechazó: no va a salir hasta corregirlo", WITH_ISSUES: "Meta informa un problema: puede no salir",
   PENDING_REVIEW: "Meta todavía lo está revisando", PENDING_BILLING_INFO: "falta información de pago en la cuenta",
 };
+export const moneyIn = (currency: string) => (value: string | number) => `${currency} ${(Number(value) / (WHOLE_UNITS.has(currency) ? 1 : 100)).toLocaleString("es-AR")}`;
 // One line per value, so no name can imitate another field.
 const line = (text: unknown) => String(text ?? "").replace(/\s+/g, " ").trim();
 
 // The text the owner approves before anything is turned on. It is compared again just before the change.
 export function renderActivation({ account, ads, turningOn, siblings, now }: ActivationView): string {
-  const money = (value: string) => `${account.currency} ${(Number(value) / (WHOLE_UNITS.has(account.currency) ? 1 : 100)).toLocaleString("es-AR")}`;
+  const money = moneyIn(account.currency);
   const budget = (row: any) => Number(row.daily_budget) > 0 ? `${money(row.daily_budget)} por día` : Number(row.lifetime_budget) > 0 ? `${money(row.lifetime_budget)} en total` : "";
   const change = (row: any) => row.status === "ACTIVE" ? "ya está encendido" : turningOn.includes(row.id) ? "en pausa → **se enciende**" : "en pausa, **sigue en pausa**";
   const ended = (value: unknown) => typeof value === "string" && Date.parse(value) < now;
