@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import type { RunApproval } from "../run-approval";
 import type { RunJob } from "../run-executor";
+import type { StatusDeps } from "../status-change";
 import { createReadMemo } from "../meta-read-memo";
 import { localFiles, type LocalFiles } from "./local-file";
 
@@ -31,6 +32,7 @@ export type McpSession = {
   startRun?(runId: string): void;
   approveRun?(runId: string): Promise<void>;
   files?: LocalFiles;
+  statusChanges?: StatusDeps;
   // Known state of Meta's limits, without calling Meta.
   limits?(): Promise<{ pausedSeconds: number; usagePercent?: number }>;
 };
@@ -47,11 +49,12 @@ export function serverContext(): McpContext {
   return {
     resolve() {
       session ||= (async () => {
-        const [{ meta, runtime, connection }, { mcpStatus, ownerFromEnv }, { createJob, prepareJob }, { listRunJobs }, { scheduleRun }, { prepareRunStart }, { mediaStore }, { currentUsage }] = await Promise.all([
-          import("../server"), import("./scope"), import("../job-create"), import("../run-executor"), import("../schedule-run"), import("../run-approval"), import("../media/storage"), import("../meta-pace"),
+        const [{ meta, runtime, connection }, { mcpStatus, ownerFromEnv }, { createJob, prepareJob }, { listRunJobs }, { scheduleRun }, { prepareRunStart }, { mediaStore }, { currentUsage }, { repositories }, { after }] = await Promise.all([
+          import("../server"), import("./scope"), import("../job-create"), import("../run-executor"), import("../schedule-run"), import("../run-approval"), import("../media/storage"), import("../meta-pace"), import("../repositories"), import("next/server.js"),
         ]);
         const user = await ownerFromEnv();
-        const call = readerFor(user)(await meta(user));
+        const direct = await meta(user);
+        const call = readerFor(user)(direct);
         return {
           user,
           call,
@@ -64,6 +67,15 @@ export function serverContext(): McpContext {
           startRun: (runId) => scheduleRun(user, runId),
           approveRun: (runId) => prepareRunStart(user, runId, "approve", undefined, "chat"),
           files: localFiles(process.env.MCP_FILES_ROOT, user, mediaStore),
+          statusChanges: process.env.MCP_STATUS_CHANGES === "true" ? {
+            user,
+            // Reads skip the memory; writes go through it so list_ads forgets the old state.
+            call: (path, params, method = "GET") => (method === "GET" ? direct : call)(path, params, method),
+            jobs: (await repositories()).jobs,
+            now: Date.now,
+            sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+            background: (work) => after(() => work),
+          } : undefined,
           limits: async () => {
             const wait = Math.ceil(((await connection(user)).cooldown - Date.now()) / 1000);
             return { pausedSeconds: Math.max(0, wait), usagePercent: currentUsage(user) };

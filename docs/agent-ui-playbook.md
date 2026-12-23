@@ -2,7 +2,7 @@
 
 Cómo un agente (Claude Code u otro con Playwright) carga anuncios manejando la pantalla de OpenBulkAds, igual que lo harías vos. Es la forma recomendada mientras el [servidor MCP](mcp.md) no cubra todos los casos de la UI.
 
-> El agente arma la carga y vos aprobás. Nada se crea sin que hayas visto el resumen de **Revisar carga**, y nada se activa: activar sigue siendo tuyo, en Ads Manager.
+> El agente arma la carga y vos aprobás. Nada se crea sin que hayas visto el resumen de **Revisar carga**, y nada se activa: desde la UI, activar sigue siendo tuyo, en Ads Manager.
 
 ## Reglas
 

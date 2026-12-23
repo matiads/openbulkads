@@ -233,9 +233,12 @@ test("retry_run resumes an existing run on the server", async () => {
   await assert.rejects(tool("retry_run").run({ runId: "22222222-2222-4222-8222-222222222222" }, ctx), /Carga inexistente/);
 });
 
-test("there is no tool that activates, deletes or edits live objects", async () => {
+test("only the approver key with the switch on can turn ads on or off; nothing deletes", async () => {
   const { mcpTools, toolsFor } = await import("../lib/mcp/server");
-  assert.deepEqual(toolsFor("approver").map((t) => t.name), ["get_run", "approve_run"]);
+  assert.deepEqual(toolsFor("approver", {}).map((t) => t.name), ["get_run", "approve_run"]);
+  const on = { MCP_STATUS_CHANGES: "true" };
+  assert.deepEqual(toolsFor("approver", on).map((t) => t.name).sort(), ["activate_ads", "approve_run", "get_change", "get_limits", "get_run", "list_accounts", "list_ads", "list_campaigns", "pause_ads", "preview_activation"]);
+  assert.deepEqual(toolsFor("operator", on), mcpTools);
   assert.equal(toolsFor("operator").some((t) => t.name === "approve_run"), false);
   assert.deepEqual(toolsFor(undefined), []);
   assert.deepEqual(mcpTools.map((t) => t.name).sort(), ["execute_plan", "get_ad", "get_limits", "get_run", "list_accounts", "list_ads", "list_campaigns", "list_drive_folder", "plan_campaign", "retry_run"]);

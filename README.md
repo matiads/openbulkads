@@ -59,7 +59,7 @@ No hace falta ser técnico para **usarlo**. Para **instalarlo** sí conviene una
 
 OpenBulkAds es deliberadamente cuidadoso con tu cuenta:
 
-- **Nunca** activa, borra ni modifica anuncios que ya existen.
+- **Nunca** borra ni edita anuncios que ya existen. Encenderlos o apagarlos desde el chat es [opcional](docs/mcp.md#encender-y-apagar-anuncios) y viene deshabilitado.
 - Si una operación queda dudosa (se cortó internet, Meta respondió raro), **no la reintenta sola**: te avisa para que revises y evites duplicados.
 - Respeta los límites que marca Meta y pausa cuando hace falta.
 
@@ -145,6 +145,7 @@ Las variables están documentadas en [`.env.example`](.env.example). Las princip
 | `MCP_TOKEN` | no | Activa el servidor MCP en `/api/mcp`: secreto de 32+ caracteres que el cliente manda como Bearer. Sin él, el endpoint queda apagado. Ver [docs/mcp.md](docs/mcp.md). |
 | `MCP_OWNER_EMAIL` | con `MCP_TOKEN` | Usuario de OpenBulkAds cuyo token de Meta usa el MCP. |
 | `MCP_APPROVER_TOKEN` | no | Segundo secreto, distinto de `MCP_TOKEN`, para aprobar cargas desde un chat. |
+| `MCP_STATUS_CHANGES` | no | Con `true`, la clave aprobadora puede encender y apagar anuncios. |
 | `MCP_FILES_ROOT` | no | Carpeta absoluta desde la que el agente puede subir archivos. |
 
 ### Desarrollo local

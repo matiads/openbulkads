@@ -78,18 +78,20 @@ export const readTools: McpTool<McpContext>[] = [
   },
   {
     name: "list_ads",
-    description: "Lista los anuncios de un conjunto (preferido, consulta menos) o de una campaña, para elegir un anuncio modelo. Trae hasta 50; more: true indica que hay más.",
-    inputSchema: { type: "object", properties: { adset: { type: "string", description: "ID del conjunto" }, campaign: { type: "string", description: "ID de la campaña" } }, additionalProperties: false },
+    description: "Busca anuncios por nombre en una cuenta (account + search) o lista los de un conjunto (adset, preferido) o de una campaña (campaign). Trae hasta 50; more: true indica que hay más. status es el interruptor del anuncio y delivery si realmente puede salir (CAMPAIGN_PAUSED o ADSET_PAUSED: lo frena su campaña o conjunto). Puede tener hasta 5 minutos de atraso.",
+    inputSchema: { type: "object", properties: { adset: { type: "string", description: "ID del conjunto" }, campaign: { type: "string", description: "ID de la campaña" }, account: { type: "string", description: "ID de la cuenta; va con search" }, search: { type: "string", description: "Parte del nombre del anuncio" } }, additionalProperties: false },
     async run(args, ctx) {
-      const input = parseArgs(z.object({ campaign: metaId.optional(), adset: metaId.optional() }).refine((v) => Boolean(v.campaign) !== Boolean(v.adset), "pasá campaign o adset, uno solo"), args);
-      const parent = (input.adset || input.campaign) as string;
+      const input = parseArgs(z.object({ campaign: metaId.optional(), adset: metaId.optional(), account: accountId.optional(), search: z.string().trim().min(2).max(200).optional() }).refine((v) => [v.campaign, v.adset, v.account].filter(Boolean).length === 1 && Boolean(v.account) === Boolean(v.search), "pasá campaign, adset o account con search, uno solo"), args);
       const { call, selectedAccounts } = await ctx.resolve();
       const allowed = await selectedAccounts();
       if (!allowed.length) requireMcpAccount(allowed, "");
-      const owner = await call(parent, { fields: "account_id" });
-      requireMcpAccount(allowed, owner.account_id);
-      const page = await call(parent + "/ads", { fields: "id,name,status,adset{id,name}", limit: 50 });
-      return { ...(page.paging?.next ? { more: true } : {}), ads: (page.data || []).map((a: any) => ({ id: a.id, name: a.name, status: a.status, adset: { id: a.adset?.id, name: a.adset?.name } })) }; // eslint-disable-line @typescript-eslint/no-explicit-any
+      const parent = input.account ? account(input.account) : (input.adset || input.campaign) as string;
+      requireMcpAccount(allowed, input.account || (await call(parent, { fields: "account_id" })).account_id);
+      const page = await call(parent + "/ads", {
+        fields: "id,name,status,effective_status,adset{id,name},campaign{id,name}", limit: 50,
+        ...(input.search ? { filtering: [{ field: "name", operator: "CONTAIN", value: input.search }] } : {}),
+      });
+      return { ...(page.paging?.next ? { more: true } : {}), ads: (page.data || []).map((a: any) => ({ id: a.id, name: a.name, status: a.status, ...(a.effective_status ? { delivery: a.effective_status } : {}), adset: { id: a.adset?.id, name: a.adset?.name }, ...(a.campaign ? { campaign: { id: a.campaign.id, name: a.campaign.name } } : {}) })) }; // eslint-disable-line @typescript-eslint/no-explicit-any
     },
   },
   {

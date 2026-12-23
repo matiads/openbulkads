@@ -43,7 +43,7 @@ export async function handleMessage<Ctx>(message: unknown, tools: McpTool<Ctx>[]
         protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : LATEST_PROTOCOL,
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
-        instructions: "OpenBulkAds crea anuncios de Meta siempre en pausa. Planificá con plan_campaign (submit: true lo deja pendiente en un solo paso) y mostrale al titular el preview completo. Nada se crea hasta que apruebe. Cuidá los límites de Meta: no repitas lecturas y, si pide una pausa, esperá sin reintentar.",
+        instructions: "OpenBulkAds crea anuncios de Meta siempre en pausa. Planificá con plan_campaign (submit: true lo deja pendiente en un solo paso) y mostrale al titular el preview completo. Nada se crea ni se enciende hasta que apruebe. Cuidá los límites de Meta: no repitas lecturas y, si pide una pausa, esperá sin reintentar.",
       });
     }
     case "ping":

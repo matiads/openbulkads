@@ -113,10 +113,50 @@ function groupJobRuns(jobs: any[]): JobRun[] {
     group.status = group.jobs.length ? group.jobs.reduce((status, job) => (priority[job.status] > priority[status] ? job.status : status), "done") : "ready";
     if (group.plan && group.jobs.length < Number(group.plan.payload.runTotal) && group.status === "done") group.status = "ready";
   }
+  for (const group of groups.values()) if (group.jobs[0]?.kind === "status-change") group.status = group.jobs[0].status;
   return [...groups.values()].sort((a, b) => b.created - a.created);
 }
 type RunSummary = { completed: number; expected: number; current: any; badgeKey: string; badgeText: string; bucket: "done" | "failed" | "review" | "progress"; canResume: boolean };
+// Turning ads on or off is one job with its own list of results; it is asked for and approved in the chat.
+function statusChangeSummary(job: any): RunSummary {
+  const items: any[] = job.state?.items || [];
+  const completed = items.filter((item) => item.result === "done").length;
+  const expired = job.status === "pending_approval" && Date.parse(job.state?.expiresAt || "") < Date.now();
+  // Same rule as describeChange: no news for five minutes past any wait means the server was cut off midway.
+  const interrupted = job.status === "applying" && Date.now() > Math.max(Number(job.updated), job.state?.waitUntil || 0) + 5 * 60_000;
+  const badgeKey = job.status === "done" ? "done" : job.status === "failed" ? (completed ? "partial" : "failed") : job.status === "uncertain" || interrupted ? "review" : job.status === "applying" ? "working" : "pending";
+  const badgeText = badgeKey === "done" ? "Completada" : badgeKey === "partial" ? "Parcial" : badgeKey === "failed" ? "Con errores" : badgeKey === "review" ? "Revisar en Meta" : badgeKey === "working" ? "En ejecución" : expired ? "Venció sin aprobar" : "Por aprobar en el chat";
+  const bucket = badgeKey === "done" ? "done" : badgeKey === "review" ? "review" : badgeKey === "failed" || badgeKey === "partial" ? "failed" : "progress";
+  return { completed, expected: job.payload?.targets?.length || items.length, current: job, badgeKey, badgeText, bucket, canResume: false };
+}
+const statusLevel: Record<string, string> = { ad: "Anuncio", adset: "Conjunto", campaign: "Campaña" };
+const statusResult: Record<string, { key: string; text: string }> = {
+  done: { key: "done", text: "Hecho" }, failed: { key: "failed", text: "Con error" }, uncertain: { key: "review", text: "Revisar" }, skipped: { key: "pending", text: "Sin tocar" }, pending: { key: "pending", text: "Pendiente" },
+};
+function StatusChangeDetail({ job }: { job: any }) {
+  const items: any[] = job.state?.items || (job.payload?.targets || []).map((target: any) => ({ ...target, result: "pending" }));
+  return (
+    <section className="inspector-block">
+      <h3>{job.payload?.action === "on" ? "Encender" : "Apagar"} ({items.length})</h3>
+      <div className="inspector-ads">
+        {items.map((item) => (
+          <div className="inspector-ad" key={item.id}>
+            <div className="inspector-ad-body">
+              <div className="inspector-ad-top">
+                <strong>{item.name}</strong>
+                <StatusBadge badgeKey={statusResult[item.result]?.key || "pending"}>{statusResult[item.result]?.text || "Pendiente"}</StatusBadge>
+              </div>
+              <small className="inspector-id">{statusLevel[item.level]} · ID: {item.id}</small>
+              {item.error && <small>{item.error}</small>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
 function runSummary(run: JobRun): RunSummary {
+  if (run.jobs[0]?.kind === "status-change") return statusChangeSummary(run.jobs[0]);
   const completed = run.jobs.filter((job) => job.status === "done").length;
   const current = run.jobs.find((job) => job.status !== "done") || run.jobs[run.jobs.length - 1];
   const expected = Number(run.plan?.payload.runTotal) || run.jobs.length;
@@ -434,7 +474,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     ? (() => {
         const s = runSummary(selectedRun);
         const plan = selectedRun.plan?.payload;
-        const accountName = accounts.find((a) => a.id === plan?.account)?.name;
+        const accountName = accounts.find((a) => a.id === (plan?.account || selectedRun.jobs[0]?.payload?.account))?.name;
         const metaAct = String(plan?.account || selectedRun.jobs[0]?.payload?.account || "").replace("act_", "");
         const { campaignId, adsetId } = runTarget(plan, selectedRun.jobs);
         const campaignName = plan?.campaignName || campaigns.find((c) => c.id === campaignId)?.name;
@@ -2561,7 +2601,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                       )}
                     </section>
                   )}
-                  <section className="inspector-block">
+                  {inspector.adJobs[0]?.kind === "status-change" ? <StatusChangeDetail job={inspector.adJobs[0]} /> : <section className="inspector-block">
                     <h3>Anuncios procesados ({inspector.adJobs.length})</h3>
                     <div className="inspector-ads">
                       {inspector.adJobs.map((j) => {
@@ -2603,7 +2643,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                         );
                       })}
                     </div>
-                  </section>
+                  </section>}
                 </div>
                 {selectedRun.plan?.status === "pending_approval" && (
                   <div className="inspector-foot">

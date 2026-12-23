@@ -42,6 +42,11 @@ test("list_ads lists a campaign's ads with their adset", async () => {
   const { ctx } = context({ "10": { account_id: "1" }, "10/ads": { data: [{ id: "100", name: "PAUTA - REMERA", status: "ACTIVE", adset: { id: "50", name: "Remera Termica - Videos" } }] } });
   assert.deepEqual(await tool("list_ads").run({ campaign: "10" }, ctx), { ads: [{ id: "100", name: "PAUTA - REMERA", status: "ACTIVE", adset: { id: "50", name: "Remera Termica - Videos" } }] });
   await assert.rejects(tool("list_ads").run({ campaign: "act_1" }, ctx), /campaign/);
+  const byName = context({ "act_1/ads": { data: [{ id: "100", name: "REMERA", status: "ACTIVE", effective_status: "ADSET_PAUSED", adset: { id: "50", name: "S" }, campaign: { id: "10", name: "C" } }] } });
+  assert.deepEqual(await tool("list_ads").run({ account: "1", search: "remera" }, byName.ctx), { ads: [{ id: "100", name: "REMERA", status: "ACTIVE", delivery: "ADSET_PAUSED", adset: { id: "50", name: "S" }, campaign: { id: "10", name: "C" } }] });
+  assert.deepEqual(byName.calls.map(([path, params]) => [path, params.filtering]), [["act_1/ads", [{ field: "name", operator: "CONTAIN", value: "remera" }]]]);
+  await assert.rejects(tool("list_ads").run({ account: "1" }, byName.ctx), /search/);
+  await assert.rejects(tool("list_ads").run({ account: "2", search: "remera" }, byName.ctx), /no está habilitada/);
 });
 
 test("get_ad describes the model ad: campaign, adset, identity and copy", async () => {
