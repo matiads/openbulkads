@@ -141,3 +141,31 @@ test('sharing one reader keeps the Meta reads of a load flat as ads are added', 
   assert.equal(shared20, 2);
   assert.ok(plain3 >= 18);
 });
+
+test('an own WhatsApp message is checked before creating and confirmed on the creative Meta saved', async () => {
+  setup();
+  const welcome = JSON.stringify({ media_type: 'text', text_format: { customer_action_type: 'ice_breakers', message: { text: 'Hola', ice_breakers: [{ title: 'Quiero A' }] } } });
+  const spec = (raw?: string) => ({ ...creative.object_story_spec, link_data: { ...creative.object_story_spec.link_data, ...(raw ? { page_welcome_message: raw } : {}) } });
+  let model = spec(welcome), saved = spec(welcome), destination = 'WHATSAPP';
+  fakes.prepFakes.meta = async (path: string) => path === '2' ? { ...adset, destination_type: destination } : path === '7' ? { status: 'PAUSED' } : path === '6' ? { object_story_spec: saved } : { ...creative, object_story_spec: model };
+  const input = { ...ad('WHATSAPP_MESSAGE'), source: 'drive', creative: undefined, drive: 'x', whatsappMessage: 'Quiero B' };
+  const prepared = await mod.prepareJob('alice', input);
+  assert.equal(prepared.payload.whatsappMessage, 'Quiero B');
+  await assert.rejects(mod.prepareJob('alice', { ...ad('WHATSAPP_MESSAGE'), whatsappMessage: 'Quiero B' }), /archivo nuevo/);
+  destination = 'WEBSITE';
+  await assert.rejects(mod.prepareJob('alice', input), /sólo vale para anuncios de WhatsApp/);
+  destination = 'WHATSAPP';
+  model = spec();
+  await assert.rejects(mod.prepareJob('alice', input), /no tiene un mensaje de WhatsApp/);
+
+  const verify = async () => {
+    const job = { id: 'b'.repeat(64), kind: 'ad', status: 'ready', payload: JSON.stringify(prepared.payload), state: JSON.stringify({ ...prepared.state, stage: 'verify', creativeId: '6', adId: '7' }) };
+    Object.assign(fakes.prepFakes.jobs, { get: async () => job, claim: async () => ({ kind: 'claimed', job }), update: async (_id: string, _user: string, changes: object) => { Object.assign(job, changes); return true; } });
+    return runner.advanceJob('alice', job.id).catch((error: Error) => ({ status: 'threw', state: { error: error.message } }));
+  };
+  const lost = await verify();
+  assert.equal(lost.status, 'failed');
+  assert.match(lost.state.error, /no confirmó su mensaje de WhatsApp/);
+  saved = spec(welcome.replace('Quiero A', 'Quiero B'));
+  assert.equal((await verify()).status, 'done');
+});

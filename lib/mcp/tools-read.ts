@@ -1,3 +1,4 @@
+import { readWhatsappMessage } from "../whatsapp-message";
 import { requireMcpAccount } from "./scope";
 import { z } from "zod";
 import { account, allPages } from "../meta-core";
@@ -96,7 +97,7 @@ export const readTools: McpTool<McpContext>[] = [
   },
   {
     name: "get_ad",
-    description: "Describe un anuncio modelo: su campaña, su conjunto (optimización y conversión), la identidad (Página e Instagram) y el copy. Es la base para plan_campaign.",
+    description: "Describe un anuncio modelo: su campaña, su conjunto (optimización y conversión), la identidad (Página e Instagram), el copy y, si es de WhatsApp, su saludo y el mensaje que manda el cliente. Es la base para plan_campaign.",
     inputSchema: { type: "object", properties: { ad: { type: "string", description: "ID del anuncio" } }, required: ["ad"], additionalProperties: false },
     async run(args, ctx) {
       const input = parseArgs(z.object({ ad: metaId }), args);
@@ -109,12 +110,13 @@ export const readTools: McpTool<McpContext>[] = [
         fields: MODEL_AD_FIELDS,
       });
       const model = describeModel(v.creative || {});
+      const whatsapp = readWhatsappMessage(model.story);
       return {
         ad: { id: v.id, name: v.name, status: v.status },
         account: account(v.account_id),
         campaign: { id: v.campaign?.id, name: v.campaign?.name, objective: v.campaign?.objective, status: v.campaign?.status, ...budgets(v.campaign || {}) },
         adset: { id: v.adset?.id, name: v.adset?.name, status: v.adset?.status, optimizationGoal: v.adset?.optimization_goal, destinationType: v.adset?.destination_type, promotedObject: v.adset?.promoted_object, ...budgets(v.adset || {}) },
-        model: { creativeId: model.creativeId, supported: model.supported, reason: model.reason, kind: campaignKind(v.adset?.destination_type || "", model), page: model.page, instagram: model.instagram, copy: model.copy },
+        model: { creativeId: model.creativeId, supported: model.supported, reason: model.reason, kind: campaignKind(v.adset?.destination_type || "", model), page: model.page, instagram: model.instagram, copy: model.copy, ...(whatsapp ? { whatsapp } : {}) },
       };
     },
   },

@@ -1,3 +1,4 @@
+import { hasWhatsappOverride, keepsWhatsappMessage } from "@/lib/whatsapp-message";
 import { recoverySource } from "@/lib/recovery-source";
 import { repositories } from "@/lib/repositories";
 import { canResumeRejectedJob } from "@/lib/media-retry";
@@ -281,6 +282,10 @@ export async function advanceJob(user: string, jobId: unknown, retryPreparation?
           s.instagramMedia = creative.source_instagram_media_id;
           s.cta = p.cta;
           s.link = p.link;
+        }
+        if (hasWhatsappOverride(p)) {
+          const creative = await call(s.creativeId, { fields: "object_story_spec" });
+          if (!keepsWhatsappMessage(creative.object_story_spec, p)) throw new Error("El anuncio quedó creado en pausa, pero Meta no confirmó su mensaje de WhatsApp. Revisalo en Ads Manager antes de encenderlo.");
         }
         s.metaStatus = v.status;
         s.effectiveStatus = v.effective_status;

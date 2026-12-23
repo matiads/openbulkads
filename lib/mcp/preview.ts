@@ -1,10 +1,11 @@
 export type PreviewAd = {
   name: string; source: string; adset: string; type?: string; fileName?: string; drive?: string; creative?: string;
   instagramIdentity?: string; instagramPermalink?: string; instagramCaption?: string; message: string; title: string; description: string; link: string; urlTags: string; cta: string;
+  whatsappMessage?: string; whatsappGreeting?: string;
 };
 export type PreviewPlan = {
   account: string; placement: string; campaignName?: string; adsetName?: string; page: string; instagram: string;
-  labels: { kind: string; campaign: string; modelAdset: string; modelAd: string; adsets: Record<string, string>; whatsapp?: Record<string, string>; budget?: string };
+  labels: { kind: string; campaign: string; modelAdset: string; modelAd: string; adsets: Record<string, string>; whatsapp?: Record<string, string>; whatsappModel?: { greeting: string; customerMessages: string[] }; budget?: string };
   ads: PreviewAd[];
 };
 
@@ -15,6 +16,19 @@ const CTA_LABELS: Record<string, string> = {
 // Names and links stay on one line, so no value can imitate another field of the preview.
 const line = (text: string) => text.replace(/\s+/g, " ").trim();
 const quote = (text: string) => text.split(/\r\n|[\n\r\u2028\u2029]/).map((row) => `> ${row}`).join("\n");
+
+// What the customer sees and sends on WhatsApp, saying whether it is the ad's own or the model's.
+function whatsappLines(ad: PreviewAd, model?: { greeting: string; customerMessages: string[] }) {
+  if (ad.cta !== "WHATSAPP_MESSAGE" || ad.source === "instagram-post") return [];
+  const origin = (own?: string) => (own === undefined ? " (igual al anuncio base)" : "");
+  const messages = ad.whatsappMessage === undefined ? model?.customerMessages || [] : [ad.whatsappMessage];
+  const greeting = ad.whatsappGreeting ?? model?.greeting;
+  if (!messages.length && !greeting) return ["- **Mensaje de WhatsApp:** el del anuncio base (no se pudo leer)"];
+  return [
+    `- **Mensaje que manda el cliente:** ${messages.map((text) => `"${line(text)}"`).join(" / ") || "sin mensaje sugerido"}${origin(ad.whatsappMessage)}`,
+    ...(greeting ? [`- **Saludo de WhatsApp:** ${line(greeting)}${origin(ad.whatsappGreeting)}`] : []),
+  ];
+}
 
 // The text the owner approves in the chat. The server writes it from the signed plan, so what
 // is shown and what is created cannot differ.
@@ -41,6 +55,7 @@ export function renderPreview(plan: PreviewPlan): string {
       ...(ad.title ? [`- **Título:** ${line(ad.title)}`] : []), ...(ad.description ? [`- **Descripción:** ${line(ad.description)}`] : []),
       `- **Botón:** ${CTA_LABELS[ad.cta] || ad.cta}`,
       `- **Destino:** ${leadForm ? "formulario instantáneo del anuncio base" : line(ad.link) || "sin enlace"}${ad.cta === "WHATSAPP_MESSAGE" ? ` (${phone ? `número ${phone}` : "el número lo define la configuración del anuncio base"})` : ""}`,
+      ...whatsappLines(ad, plan.labels.whatsappModel),
       ...(ad.urlTags ? [`- **Parámetros:** ${line(ad.urlTags)}`] : []),
       "- **Texto:**", "", quote(ad.source === "instagram-post" ? ad.instagramCaption || "el de la publicación original" : ad.message || "(vacío)"),
     );

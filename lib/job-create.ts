@@ -7,6 +7,7 @@ import { buildCampaignParams, buildAdSetParams, validateSets, BID_STRATEGIES } f
 import { instagramIdentity, resolveInstagramMedia, INSTAGRAM_WEB_CTAS, supportsInstagramWebDestination } from "@/lib/instagram-post";
 import type { RunApproval } from "@/lib/run-approval";
 import { createReadMemo } from "@/lib/meta-read-memo";
+import { hasWhatsappOverride, MAX_CUSTOMER_MESSAGE, MAX_GREETING, writeWhatsappMessage } from "@/lib/whatsapp-message";
 import { z } from "zod";
 import { meta } from "@/lib/server";
 import { mediaStore } from "@/lib/media/storage";
@@ -45,6 +46,8 @@ const adSchema = z.object({
   link: z.string().optional(),
   cta: z.string().refine(isMetaCta, "Botón de Meta inválido.").default("LEARN_MORE"),
   targetGroup: z.string().max(200).optional(),
+  whatsappMessage: z.string().trim().min(1).max(MAX_CUSTOMER_MESSAGE).optional(),
+  whatsappGreeting: z.string().trim().min(1).max(MAX_GREETING).optional(),
 });
 const templateSchema = z.object({
   ...runFields,
@@ -190,6 +193,7 @@ export async function prepareJob(user: string, input: any, reader?: MetaReader) 
     });
     if (account(set.account_id) !== p.account) throw new Error("El conjunto no pertenece a la cuenta seleccionada.");
     assertDraftParent("adset", set.status);
+    if (hasWhatsappOverride(p) && p.source !== "drive" && p.source !== "upload") throw new Error("El mensaje de WhatsApp propio sólo vale para anuncios con un archivo nuevo.");
     state = {
       stage: p.source === "existing" ? "ad" : "prepare",
       destination: set.destination_type,
@@ -234,6 +238,11 @@ export async function prepareJob(user: string, input: any, reader?: MetaReader) 
       if (expectedKind === "WHATSAPP" && model.copy.cta !== "WHATSAPP_MESSAGE") throw new Error("El anuncio base no contiene una plantilla válida de WhatsApp.");
       if (expectedKind === "INSTAGRAM_DIRECT" && model.copy.cta !== "INSTAGRAM_MESSAGE") throw new Error("El anuncio base no contiene una plantilla válida de Instagram DM.");
       if (expectedKind === "MESSENGER" && !["MESSAGE_PAGE", "SEND_MESSAGE"].includes(model.copy.cta)) throw new Error("El anuncio base no contiene una plantilla válida de Facebook Messages.");
+      if (hasWhatsappOverride(p)) {
+        if (expectedKind !== "WHATSAPP") throw new Error("El mensaje de WhatsApp propio sólo vale para anuncios de WhatsApp.");
+        const story = model.story;
+        writeWhatsappMessage((story.link_data || story.video_data || story.template_data).page_welcome_message, p);
+      }
       state.model = model;
       state.campaignKind = expectedKind;
       if (expectedKind === "LEAD_FORM") {

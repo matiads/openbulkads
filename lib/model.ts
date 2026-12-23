@@ -1,3 +1,5 @@
+import { hasWhatsappOverride, writeWhatsappMessage } from "./whatsapp-message";
+
 export const CREATIVE_FIELDS =
   "id,account_id,name,object_story_spec,object_story_id,effective_object_story_id,instagram_user_id,source_instagram_media_id,asset_feed_spec,body,title,link_url,call_to_action_type,url_tags";
 
@@ -172,6 +174,7 @@ export function modelStory(p: any, s: any) {
   for (const key of ["image_hash", "video_id", "image_url", "image_crops"])
     delete data[key];
   data.message = p.message;
+  if (hasWhatsappOverride(p)) data.page_welcome_message = writeWhatsappMessage(data.page_welcome_message, p);
   if (data.call_to_action) {
     data.call_to_action.type = p.cta;
     if (p.link)

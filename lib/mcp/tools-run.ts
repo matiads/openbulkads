@@ -6,6 +6,7 @@ import { account, driveUrl } from "../meta-core";
 import { campaignKind, campaignKindLabel, describeModel, isMetaCta } from "../model";
 import { runTarget } from "../run-target";
 import { MODEL_AD_FIELDS, parseArgs } from "./tools-read";
+import { MAX_CUSTOMER_MESSAGE, MAX_GREETING, readWhatsappMessage } from "../whatsapp-message";
 import { renderPreview } from "./preview";
 import { runIdFromPlan, signPlan, verifyPlan } from "./plan";
 import type { McpTool } from "./protocol";
@@ -20,11 +21,17 @@ const adName = z.string().trim().min(1).max(100);
 const cta = z.string().refine(isMetaCta, "no es un botón de Meta válido");
 const copyFields = { message: z.string().max(5000), title: z.string().max(200), description: z.string().max(1000), link: z.string().max(2048), urlTags: z.string().max(2048), cta };
 const copyOverrides = z.object(copyFields).partial().shape;
+// Only for WhatsApp ads. Without them the ad keeps the message of the model ad.
+const whatsappFields = {
+  whatsappMessage: z.string().trim().min(1).max(MAX_CUSTOMER_MESSAGE).regex(/^[^\r\n\u2028\u2029]*$/, "va en una sola línea").optional(),
+  whatsappGreeting: z.string().trim().min(1).max(MAX_GREETING).optional(),
+};
 // One ad: a file the owner sent (file), a Drive file (type + drive), an Instagram post or an existing creative. Copy fields override the common copy.
 const adItem = z.object({
   name: adName, type: z.enum(["image", "video"]).optional(), drive: z.string().min(1).optional(), file: z.string().min(1).max(4096).optional(), creative: metaId.optional(), instagramPost: z.string().trim().min(1).max(2048).optional(), adset: metaId.optional(),
-  ...copyOverrides,
+  ...copyOverrides, ...whatsappFields,
 }).strict().superRefine((a, ctx) => {
+  if ((a.creative || a.instagramPost) && (a.whatsappMessage !== undefined || a.whatsappGreeting !== undefined)) ctx.addIssue({ code: "custom", message: "el mensaje de WhatsApp propio sólo vale para anuncios con un archivo nuevo", path: ["whatsappMessage"] });
   if (a.file ? a.creative || a.drive || a.instagramPost : a.instagramPost ? a.creative || a.drive || a.type : a.creative ? a.drive || a.type : !a.drive || !a.type) ctx.addIssue({ code: "custom", message: "cada anuncio lleva file, drive + type, creative o instagramPost", path: a.creative ? ["creative"] : ["type"] });
 });
 // The three structures of the upload form: "Usar estructura existente" (ads), "Crear conjunto nuevo" (adset), "Crear campaña nueva" (campaign).
@@ -50,17 +57,18 @@ const planInput = z.object({
   campaignName: name.optional(),
   adsetName: name.optional(),
   ...copyOverrides,
+  ...whatsappFields,
   submit: z.boolean().default(false),
   ads: z.array(adItem).min(1).max(20),
 }).superRefine(checkStructure);
 // What execute_plan accepts, checked again after the signature as defense in depth.
 const planAd = z.object({
-  name: adName, source: z.enum(["drive", "upload", "existing", "instagram-post"]), type: z.enum(["image", "video"]).optional(), drive: z.string().optional(), uploadKey: z.string().optional(), fileName: z.string().optional(), creative: metaId.optional(), instagramMedia: metaId.optional(), instagramIdentity: metaId.optional(), instagramPermalink: z.string().optional(), instagramCaption: z.string().optional(), adset: metaId, ...copyFields,
+  name: adName, source: z.enum(["drive", "upload", "existing", "instagram-post"]), type: z.enum(["image", "video"]).optional(), drive: z.string().optional(), uploadKey: z.string().optional(), fileName: z.string().optional(), creative: metaId.optional(), instagramMedia: metaId.optional(), instagramIdentity: metaId.optional(), instagramPermalink: z.string().optional(), instagramCaption: z.string().optional(), adset: metaId, ...copyFields, ...whatsappFields,
 }).strict();
 const planSchema = z.object({
   version: z.literal(3), account: z.string().regex(/^act_\d+$/), modelAd: metaId, placement: z.enum(PLACEMENTS), runName: name, campaignName: name.optional(), adsetName: name.optional(),
   modelCampaign: metaId, modelAdset: metaId, targetAdset: metaId, modelCreative: metaId, page: metaId, instagram: metaId.or(z.literal("")),
-  labels: z.object({ kind: z.string(), campaign: z.string(), modelAdset: z.string(), modelAd: z.string(), adsets: z.record(z.string(), z.string()), whatsapp: z.record(z.string(), z.string()).optional(), budget: z.string().optional() }).strict(),
+  labels: z.object({ kind: z.string(), campaign: z.string(), modelAdset: z.string(), modelAd: z.string(), adsets: z.record(z.string(), z.string()), whatsapp: z.record(z.string(), z.string()).optional(), whatsappModel: z.object({ greeting: z.string(), customerMessages: z.array(z.string()) }).strict().optional(), budget: z.string().optional() }).strict(),
   ads: z.array(planAd).min(1).max(20), createdAt: z.string().datetime(), expiresAt: z.string().datetime(),
 }).strict().superRefine(checkNames);
 type Plan = z.infer<typeof planSchema>;
@@ -84,6 +92,7 @@ export function runPlanPayload(plan: Plan, id: string) {
       : a.source === "instagram-post" ? { instagram: a.instagramIdentity, instagramMedia: a.instagramMedia, instagramPermalink: a.instagramPermalink, instagramCaption: a.instagramCaption }
       : { creative: a.creative }),
     message: a.message, title: a.title, description: a.description, link: a.link, urlTags: a.urlTags, cta: a.cta,
+    ...(a.whatsappMessage !== undefined ? { whatsappMessage: a.whatsappMessage } : {}), ...(a.whatsappGreeting !== undefined ? { whatsappGreeting: a.whatsappGreeting } : {}),
   }));
   return {
     kind: "run-plan", runId: id, runName: plan.runName, runTotal, account: plan.account, campaign: plan.modelCampaign, adset: plan.targetAdset, placement: plan.placement,
@@ -109,7 +118,7 @@ async function findRun(session: McpSession, id: string) {
 export const runTools: McpTool<McpContext>[] = [
   {
     name: "plan_campaign",
-    description: "Arma (sin crear nada) una carga desde un anuncio modelo, igual que el formulario de OpenBulkAds y para los mismos tipos (sitio web, WhatsApp, Messenger, Instagram Direct, formulario instantáneo). placement: \"ads\" = Usar estructura existente (los anuncios van al conjunto del modelo, a targetAdset o al adset de cada anuncio); \"adset\" = Crear conjunto nuevo (copia del conjunto modelo, adsetName); \"campaign\" = Crear campaña nueva (copia de la campaña modelo con un conjunto, campaignName + adsetName). Cada anuncio es un archivo que pasó el titular (file, con su ruta completa), un archivo de Drive (type + drive), una publicación de Instagram (instagramPost) o un creativo existente (creative). El copy se hereda del modelo y se puede pisar en común o por anuncio. Cada anuncio pasa por las mismas validaciones que la UI. Con submit: true la carga queda pendiente de aprobación en este mismo paso y devuelve runId; sin submit devuelve planId y el plan para enviarlo con execute_plan. Mostrale al titular el campo preview completo y sin cambios. Todo se crea en pausa.",
+    description: "Arma (sin crear nada) una carga desde un anuncio modelo, igual que el formulario de OpenBulkAds y para los mismos tipos (sitio web, WhatsApp, Messenger, Instagram Direct, formulario instantáneo). placement: \"ads\" = Usar estructura existente (los anuncios van al conjunto del modelo, a targetAdset o al adset de cada anuncio); \"adset\" = Crear conjunto nuevo (copia del conjunto modelo, adsetName); \"campaign\" = Crear campaña nueva (copia de la campaña modelo con un conjunto, campaignName + adsetName). Cada anuncio es un archivo que pasó el titular (file, con su ruta completa), un archivo de Drive (type + drive), una publicación de Instagram (instagramPost) o un creativo existente (creative). El copy se hereda del modelo y se puede pisar en común o por anuncio. En WhatsApp también se heredan el mensaje que manda el cliente y el saludo; para escribir uno propio usá whatsappMessage y whatsappGreeting. Cada anuncio pasa por las mismas validaciones que la UI. Con submit: true la carga queda pendiente de aprobación en este mismo paso y devuelve runId; sin submit devuelve planId y el plan para enviarlo con execute_plan. Mostrale al titular el campo preview completo y sin cambios. Todo se crea en pausa.",
     inputSchema: {
       type: "object",
       properties: {
@@ -125,6 +134,8 @@ export const runTools: McpTool<McpContext>[] = [
         link: { type: "string", description: "Enlace de destino común; por defecto el del modelo" },
         urlTags: { type: "string", description: "Parámetros de URL (utm_...)" },
         cta: { type: "string", description: "Botón común; por defecto el del modelo" },
+        whatsappMessage: { type: "string", description: "Sólo WhatsApp: mensaje común ya escrito que manda el cliente (hasta 80 caracteres); por defecto el del modelo" },
+        whatsappGreeting: { type: "string", description: "Sólo WhatsApp: saludo común que ve el cliente; por defecto el del modelo" },
         submit: { type: "boolean", description: "true: deja la carga pendiente de aprobación en un solo paso. No crea nada en Meta" },
         ads: {
           type: "array", minItems: 1, maxItems: 20,
@@ -136,6 +147,7 @@ export const runTools: McpTool<McpContext>[] = [
               instagramPost: { type: "string", description: "ID del medio o enlace de Instagram /p/ o /reel/" },
               creative: { type: "string", description: "ID de un creativo existente, en lugar de drive" }, adset: { type: "string", description: "Sólo placement ads: conjunto de este anuncio" },
               message: { type: "string" }, title: { type: "string" }, description: { type: "string" }, link: { type: "string" }, urlTags: { type: "string" }, cta: { type: "string" },
+              whatsappMessage: { type: "string", description: "Sólo WhatsApp y archivo nuevo: mensaje propio de este anuncio" }, whatsappGreeting: { type: "string", description: "Sólo WhatsApp y archivo nuevo: saludo propio de este anuncio" },
             },
             required: ["name"], additionalProperties: false,
           },
@@ -178,6 +190,8 @@ export const runTools: McpTool<McpContext>[] = [
         kind: campaignKindLabel(kind), campaign: v.campaign.name, modelAdset: v.adset.name, modelAd: v.name, adsets: { [v.adset.id]: v.adset.name },
         ...(input.placement === "campaign" ? { budget: budget.dailyBudget ? `${budget.dailyBudget} por día` : budget.lifetimeBudget ? `${budget.lifetimeBudget} en total` : "el de cada conjunto" } : {}),
       };
+      const whatsappModel = kind === "WHATSAPP" ? readWhatsappMessage(model.story) : undefined;
+      if (whatsappModel) labels.whatsappModel = whatsappModel;
       const whatsapp: Record<string, string> = {};
       const phone = v.adset?.promoted_object?.whatsapp_phone_number;
       if (phone) whatsapp[v.adset.id] = phone;
@@ -199,11 +213,15 @@ export const runTools: McpTool<McpContext>[] = [
               link: a.link ?? input.link ?? "", cta: a.cta ?? input.cta ?? "LEARN_MORE",
             };
           }
+          // An existing creative keeps its own message, so the common one does not reach it.
+          const whatsappMessage = a.creative ? undefined : a.whatsappMessage ?? input.whatsappMessage;
+          const whatsappGreeting = a.creative ? undefined : a.whatsappGreeting ?? input.whatsappGreeting;
           return {
             name: a.name, source: a.creative ? "existing" as const : a.file ? "upload" as const : "drive" as const, ...(a.creative ? { creative: a.creative } : a.file ? { type: found[i]!.type, fileName: found[i]!.name } : { type: a.type, drive: a.drive }),
             // New adsets copy the model adset, which also supplies the validation target.
             adset,
             message: a.message ?? common.message, title: a.title ?? common.title, description: a.description ?? common.description, link: a.link ?? common.link, urlTags: a.urlTags ?? common.urlTags, cta: a.cta ?? common.cta,
+            ...(whatsappMessage !== undefined ? { whatsappMessage } : {}), ...(whatsappGreeting !== undefined ? { whatsappGreeting } : {}),
           };
         })),
         createdAt: new Date(created).toISOString(), expiresAt: new Date(created + PLAN_TTL_MS).toISOString(),
@@ -245,7 +263,7 @@ export const runTools: McpTool<McpContext>[] = [
             status: "PAUSED",
             images: plan.ads.filter((a) => a.type === "image").length, videos: plan.ads.filter((a) => a.type === "video").length, existing: plan.ads.filter((a) => a.source === "existing").length,
             cta: common.cta, link: common.link, identity: { page: plan.page, instagram: plan.instagram },
-            ads: plan.ads.map((a) => ({ name: a.name, source: a.source, ...(a.type ? { type: a.type } : {}), ...(a.fileName ? { file: a.fileName } : {}), adset: plan.placement === "ads" ? a.adset : "nuevo", cta: a.cta, link: a.link, ...(a.instagramMedia ? { instagram: a.instagramIdentity, instagramMedia: a.instagramMedia, permalink: a.instagramPermalink, caption: a.instagramCaption } : {}) })),
+            ads: plan.ads.map((a) => ({ name: a.name, source: a.source, ...(a.type ? { type: a.type } : {}), ...(a.fileName ? { file: a.fileName } : {}), adset: plan.placement === "ads" ? a.adset : "nuevo", cta: a.cta, link: a.link, ...(a.whatsappMessage !== undefined ? { whatsappMessage: a.whatsappMessage } : {}), ...(a.whatsappGreeting !== undefined ? { whatsappGreeting: a.whatsappGreeting } : {}), ...(a.instagramMedia ? { instagram: a.instagramIdentity, instagramMedia: a.instagramMedia, permalink: a.instagramPermalink, caption: a.instagramCaption } : {}) })),
           },
           plan,
         };

@@ -77,7 +77,7 @@ El servidor es *stateless*: responde JSON a cada `POST` y no abre un stream con 
 | `list_accounts` | Cuentas publicitarias habilitadas en Configuración. | No |
 | `list_campaigns` | Campañas de una cuenta, con búsqueda por nombre. Presupuestos en la moneda de la cuenta. | No |
 | `list_ads` | Hasta 50 anuncios de un conjunto (`adset`), de una campaña (`campaign`) o por nombre en una cuenta (`account` + `search`). | No |
-| `get_ad` | Describe un anuncio modelo: campaña, conjunto, conversión, Página/Instagram y copy. | No |
+| `get_ad` | Describe un anuncio modelo: campaña, conjunto, conversión, Página/Instagram, copy y, en WhatsApp, el saludo y el mensaje que manda el cliente. | No |
 | `list_drive_folder` | Imágenes y videos de una carpeta **pública** de Drive, con su link de archivo y tamaño. Marca los que superan el límite de OpenBulkAds. | No |
 | `plan_campaign` | Arma el plan de una carga desde un anuncio modelo (hasta 20 anuncios) y devuelve un `planId`. `placement`: `ads` (estructura existente), `adset` (conjunto nuevo, `adsetName`) o `campaign` (campaña nueva, `campaignName` + `adsetName`). Cada anuncio puede usar un archivo del servidor (`file`, dentro de `MCP_FILES_ROOT`), un archivo de Drive (`type` + `drive`), un creativo existente (`creative`) o una publicación de Instagram (`instagramPost`). | No |
 | `execute_plan` | Envía el plan exacto a Historial para revisión y aprobación. | No |
@@ -90,6 +90,8 @@ El servidor es *stateless*: responde JSON a cada `POST` y no abre un stream con 
 | `get_change` | Ídem: resultado de un encendido o apagado, sin consultar a Meta. | No |
 
 No hay herramientas para borrar ni para editar presupuestos, copys o segmentación.
+
+En los anuncios de WhatsApp, el mensaje ya escrito que manda el cliente y el saludo se heredan del anuncio modelo. Para usar otros, pasá `whatsappMessage` (una línea, hasta 80 caracteres) y `whatsappGreeting` (hasta 300), en común o por anuncio. Sólo vale para anuncios con un archivo nuevo y si el modelo usa el formato de texto con mensajes sugeridos; si no, el plan se rechaza. La vista previa muestra siempre el mensaje y dice cuándo es el del modelo. Al terminar, la carga comprueba que Meta haya guardado el mensaje propio.
 
 Para usar una publicación de Instagram, pasá en `instagramPost` su ID de medio o un enlace `/p/` o `/reel/`. Indicá un destino HTTPS en `link` y elegí un botón web en `cta` (por defecto `LEARN_MORE`). La publicación debe pertenecer a la cuenta profesional vinculada a la Página del anuncio modelo. El plan muestra el texto original y el destino. La ejecución referencia el medio original y crea el anuncio en pausa.
 

@@ -2560,7 +2560,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                     <section className="inspector-block">
                       <h3>Plan para aprobar</h3>
                       <p>Campaña {inspector.plan.campaignName || inspector.plan.campaign} · Conjunto {inspector.plan.adsetName || inspector.plan.adset}</p>
-                      {inspector.plan.ads.map((ad: { runIndex: number; name: string; source: string; adset: string; page?: string; instagram?: string; instagramPermalink?: string; instagramMedia?: string; instagramCaption?: string; creative?: string; drive?: string; message?: string; title?: string; description?: string; urlTags?: string; cta?: string; link?: string }) => (
+                      {inspector.plan.ads.map((ad: { runIndex: number; name: string; source: string; adset: string; page?: string; instagram?: string; instagramPermalink?: string; instagramMedia?: string; instagramCaption?: string; creative?: string; drive?: string; message?: string; title?: string; description?: string; urlTags?: string; cta?: string; link?: string; whatsappMessage?: string; whatsappGreeting?: string }) => (
                         <div key={ad.runIndex} className="review-ad">
                           <strong>{ad.name}</strong>
                           <p>Conjunto {inspector.plan.adsetName || ad.adset} · Página {ad.page || "—"} · Instagram {ad.instagram || "—"}</p>
@@ -2571,6 +2571,8 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                             <p>{ad.instagramCaption || ad.message}</p>
                             <p>{ad.title} {ad.description}</p>
                             <p>{ad.cta} · {ad.link} {ad.urlTags}</p>
+                            {ad.whatsappMessage && <p>Mensaje que manda el cliente: {ad.whatsappMessage}</p>}
+                            {ad.whatsappGreeting && <p>Saludo de WhatsApp: {ad.whatsappGreeting}</p>}
                           </>}
                         </div>
                       ))}
