@@ -20,11 +20,12 @@ test('the workflow has least-privilege permissions and logs in to ghcr.io with G
   assert.match(contents, /password: \$\{\{ secrets\.GITHUB_TOKEN \}\}/);
 });
 
-test('the image is built for amd64 and arm64 with QEMU and Buildx pinned to major versions', () => {
+test('the image is built for amd64 and arm64 with QEMU and Buildx pinned to exact commits', () => {
   const contents = workflow();
   assert.match(contents, /platforms: linux\/amd64,linux\/arm64/);
   for (const action of ['actions/checkout@v4', 'docker/setup-qemu-action@v3', 'docker/setup-buildx-action@v3', 'docker/login-action@v3', 'docker/build-push-action@v6']) {
-    assert.ok(contents.includes(`uses: ${action}`), `missing ${action}`);
+    const [name, major] = action.split('@');
+    assert.match(contents, new RegExp(`uses: ${name}@[0-9a-f]{40} # ${major}\\n`), `missing ${action}`);
   }
   assert.match(contents, /push: true/);
 });
@@ -54,7 +55,7 @@ test('manual runs take a required tag input, check out that tag and never move l
   const contents = workflow();
   assert.match(contents, /workflow_dispatch:\n\s+inputs:\n\s+tag:\n[\s\S]*?required: true/);
   assert.doesNotMatch(contents, /^\s+version:\n\s+description/m);
-  assert.match(contents, /uses: actions\/checkout@v4\n\s+with:\n\s+ref: \$\{\{ github\.event\.release\.tag_name \|\| inputs\.tag \}\}/);
+  assert.match(contents, /uses: actions\/checkout@[0-9a-f]{40} # v4\n\s+with:\n\s+ref: \$\{\{ github\.event\.release\.tag_name \|\| inputs\.tag \}\}/);
   assert.match(contents, /EVENT: \$\{\{ github\.event_name \}\}[\s\S]*\"\$EVENT\" = release/, 'latest is decided only for release events');
 });
 

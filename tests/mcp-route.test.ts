@@ -4,7 +4,7 @@ import { build } from "esbuild";
 
 // Bundle the real route with fake tool context so no database or Meta call is made.
 const virtual: Record<string, string> = {
-  "mcp/server": `export const toolsFor=(role)=>[{name:'whoami',description:'d',inputSchema:{type:'object'},run:async(_a,ctx)=>({role,user:(await ctx.resolve()).user})}]; export const mcpContext=()=>({resolve:async()=>{globalThis.mcpResolved=(globalThis.mcpResolved||0)+1;return {user:'alice'};}});`,
+  "mcp/server": `export const instructionsFor=(role)=>"soy "+role; export const toolsFor=(role)=>[{name:'whoami',description:'d',inputSchema:{type:'object'},run:async(_a,ctx)=>({role,user:(await ctx.resolve()).user})}]; export const mcpContext=()=>({resolve:async()=>{globalThis.mcpResolved=(globalThis.mcpResolved||0)+1;return {user:'alice'};}});`,
 };
 const result = await build({ entryPoints: ["app/api/mcp/route.ts"], bundle: true, write: false, platform: "node", format: "esm", packages: "external", plugins: [{ name: "fake", setup(plugin) {
   plugin.onResolve({ filter: /^@\/lib\/mcp\/server$/ }, () => ({ path: "mcp/server", namespace: "fake" }));
@@ -71,4 +71,35 @@ test("GET has no event stream: 405", async () => {
   const res = await route.GET(new Request("https://ads.example/api/mcp", { headers: { authorization: `Bearer ${TOKEN}` } }));
   assert.equal(res.status, 405);
   assert.equal(res.headers.get("allow"), "POST");
+});
+
+test("a 2026-07-28 request needs no handshake, and protocol errors reach the HTTP status", async () => {
+  process.env.MCP_TOKEN = TOKEN;
+  const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} };
+  const modern = (method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
+    post({ jsonrpc: "2.0", id: 1, method, params: { _meta, ...params } }, { authorization: `Bearer ${TOKEN}`, "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...headers });
+  const discover = await modern("server/discover");
+  assert.equal(discover.status, 200);
+  const found = (await discover.json()).result;
+  assert.deepEqual(found.supportedVersions, ["2026-07-28"]);
+  assert.equal(found.resultType, "complete");
+  assert.equal(found.instructions, "soy operator");
+  const list = (await (await modern("tools/list")).json()).result;
+  assert.equal(list.cacheScope, "private");
+  assert.equal(list.resultType, "complete");
+  const call = await modern("tools/call", { name: "whoami" }, { "mcp-name": "=?base64?d2hvYW1p?=" });
+  assert.deepEqual((await call.json()).result.structuredContent, { role: "operator", user: "alice" });
+
+  const failure = async (res: Response) => [res.status, (await res.json()).error.code];
+  g.mcpResolved = 0;
+  assert.deepEqual(await failure(await modern("tools/call", { name: "whoami" })), [400, -32020]);
+  assert.deepEqual(await failure(await modern("tools/call", { name: "whoami" }, { "mcp-name": "otra" })), [400, -32020]);
+  assert.deepEqual(await failure(await modern("tools/list", {}, { "mcp-protocol-version": "2025-11-25" })), [400, -32020]);
+  assert.deepEqual(await failure(await modern("ping")), [404, -32601]);
+  assert.deepEqual(await failure(await modern("tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } })), [400, -32602]);
+  assert.deepEqual(await failure(await modern("tools/list", { _meta: undefined })), [400, -32602]);
+  const future = await modern("tools/list", { _meta: { ..._meta, "io.modelcontextprotocol/protocolVersion": "2099-01-01" } }, { "mcp-protocol-version": "2099-01-01" });
+  assert.equal(future.status, 400);
+  assert.deepEqual((await future.json()).error.data, { supported: ["2026-07-28"], requested: "2099-01-01" });
+  assert.equal(g.mcpResolved, 0);
 });

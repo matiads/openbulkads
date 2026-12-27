@@ -73,7 +73,7 @@ function setup() {
         delete: async () => { expected = ''; settings.tokenMetadata = null; },
       },
       settings: {
-        view: async () => ({ appId: settings.appId || '1638631194443006', hasAppSecret: Boolean(settings.appSecret), selectedAccounts: settings.selectedAccounts ? JSON.parse(settings.selectedAccounts) : null }),
+        view: async () => ({ appId: settings.appId || '', hasAppSecret: Boolean(settings.appSecret), selectedAccounts: settings.selectedAccounts ? JSON.parse(settings.selectedAccounts) : null }),
         upsert: async (_owner: string, values: object) => Object.assign(settings, values),
         clearCredentials: async () => { settings.appSecret = null; settings.tokenMetadata = null; },
       },
@@ -99,7 +99,7 @@ test('migrated route bodies, status mapping, origin and stale transitions', asyn
   await expectResponse(await connection.GET(request('connection')), 200, { connected: true, name: 'A', canExtend: false, metadata: null });
   await expectResponse(await connection.POST(request('connection', 'POST', { token: 'bad' })), 400, { error: 'Token inválido.' });
   await expectResponse(await connection.POST(request('connection', 'POST', { token: '12345678901234567890' })), 200, { connected: true, name: 'A', canExtend: false, metadata: null });
-  await expectResponse(await settings.GET(request('settings')), 200, { appId: '1638631194443006', hasAppSecret: false, selectedAccounts: null, mcp: { status: 'disabled', accounts: [] } });
+  await expectResponse(await settings.GET(request('settings')), 200, { appId: '', hasAppSecret: false, selectedAccounts: null, mcp: { status: 'disabled', accounts: [] } });
   fakes.credentials = async () => ({ appId: '123', secret: 'secret' });
   fakes.inspectToken = async () => { state.replaceToken(); return { valid: true }; };
   await expectResponse(await connection.PATCH(request('connection', 'PATCH', { action: 'inspect' })), 200, { connected: true, name: 'A', canExtend: false, metadata: null });

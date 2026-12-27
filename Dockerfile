@@ -41,6 +41,7 @@ COPY --from=builder --chown=node:node /app/public ./public
 COPY --from=builder --chown=node:node /app/drizzle ./drizzle
 COPY --from=builder --chown=node:node /app/scripts/container-start.mjs ./scripts/container-start.mjs
 COPY --from=builder --chown=node:node /app/scripts/container-migrate.mjs ./scripts/container-migrate.mjs
+COPY --from=builder --chown=node:node /app/scripts/mcp-bridge.mjs ./scripts/mcp-bridge.mjs
 USER node
 EXPOSE 3000
 CMD ["node", "scripts/container-start.mjs"]

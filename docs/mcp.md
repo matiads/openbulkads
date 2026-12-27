@@ -1,8 +1,61 @@
-# Servidor MCP: lanzar campañas con lenguaje natural
+# Guía para agentes (MCP)
 
-OpenBulkAds expone un servidor [MCP](https://modelcontextprotocol.io) en `/api/mcp`. Con él, un agente (Claude Code, Claude Desktop, Cursor u otro cliente MCP) puede hacer lo mismo que hacés en la pantalla de carga: leer un anuncio modelo, listar los creativos de una carpeta de Drive, armar una carga (anuncios en un conjunto existente, un conjunto nuevo o una campaña nueva) y crearla **en pausa**.
+OpenBulkAds está pensado para que lo maneje un agente. Se conecta por [MCP](https://modelcontextprotocol.io), el estándar para que un agente use herramientas externas, y funciona con Claude Code, Codex, Cursor y otros clientes compatibles. El agente lee un anuncio modelo, busca los archivos, arma la carga y la envía a aprobar. Al aprobarla se crea **en pausa**.
 
-> El agente propone y vos aprobás. Nada se crea sin un plan que hayas visto y nada se enciende sin tu sí. Encender y apagar desde el chat es opcional y viene deshabilitado.
+> El agente propone y vos aprobás. Nada se crea sin un plan que hayas podido ver y nada se enciende sin tu sí. Encender y apagar desde el chat es opcional y viene deshabilitado.
+
+## Conectar tu agente
+
+### Si usaste el instalador
+
+La conexión ya viene activada. En la misma máquina, con Claude Code:
+
+```bash
+claude mcp add --scope user openbulkads -- \
+  docker compose -f "$HOME/openbulkads/compose.yaml" exec -T app node scripts/mcp-bridge.mjs operator
+```
+
+Para otros agentes, la configuración usual (escribí la ruta completa, sin `~`):
+
+```json
+{
+  "mcpServers": {
+    "openbulkads": {
+      "command": "docker",
+      "args": ["compose", "-f", "/home/usuario/openbulkads/compose.yaml", "exec", "-T", "app", "node", "scripts/mcp-bridge.mjs", "operator"]
+    }
+  }
+}
+```
+
+En Codex, el mismo comando se agrega con `codex mcp add openbulkads -- docker compose …`.
+
+La clave se queda dentro de OpenBulkAds: no hay que copiarla a la configuración del agente. Abrí una sesión nueva del agente y pedile *"mostrame mis cuentas de OpenBulkAds"*. Antes tenés que haber creado tu usuario, conectado Meta y elegido tus cuentas en **Configuración**.
+
+**Archivos.** Dejá las imágenes y videos en la carpeta `files` de la instalación (`~/openbulkads/files`) y pasale al agente la ruta completa. OpenBulkAds sólo puede leer esa carpeta. Para usar otra, cambiá `OPENBULKADS_FILES_DIR` en `.env` y corré `docker compose up -d`. En Linux, los archivos y la carpeta tienen que poder ser leídos por otros usuarios de la máquina (`chmod -R a+rX files`).
+
+### Desde otra máquina o sin el instalador
+
+Conectate por HTTP a la dirección con la que entrás a OpenBulkAds, seguida de `/api/mcp`, con la clave `MCP_TOKEN`:
+
+```bash
+claude mcp add --transport http openbulkads https://ads.example.com/api/mcp \
+  --header "Authorization: Bearer $MCP_TOKEN"
+```
+
+```json
+{
+  "mcpServers": {
+    "openbulkads": {
+      "type": "http",
+      "url": "https://ads.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer <MCP_TOKEN>" }
+    }
+  }
+}
+```
+
+Usalo por HTTPS o dentro de una red privada como Tailscale. El servidor acepta las versiones 2025-11-25 y 2026-07-28 de MCP, no guarda sesiones y responde JSON a cada `POST` (`GET` devuelve 405).
 
 ## Cómo funciona
 
@@ -14,20 +67,32 @@ OpenBulkAds expone un servidor [MCP](https://modelcontextprotocol.io) en `/api/m
 
 ## Configuración
 
-El servidor MCP está **apagado** hasta que configures estas variables en el servidor de OpenBulkAds y lo reinicies:
+Las variables van en el `.env` del servidor y se aplican al reiniciar (`docker compose up -d`). El instalador ya define `MCP_TOKEN` y la carpeta de archivos.
 
 | Variable | Para qué sirve |
 | --- | --- |
-| `MCP_TOKEN` | Secreto de al menos 32 caracteres que el cliente manda como `Authorization: Bearer <token>`. Generalo con `openssl rand -base64 48`. Sin esta variable (o con menos de 32 caracteres) `/api/mcp` responde 404. |
-| `MCP_OWNER_EMAIL` | Email del usuario de OpenBulkAds cuyo token de Meta usa el MCP. |
-| `MCP_ALLOWED_ACCOUNTS` | IDs de cuentas permitidas, separados por coma. Sin lista, MCP no accede a cuentas. Si el usuario limita sus cuentas en Configuración, se aplica también ese límite. |
-| `MCP_APPROVER_TOKEN` | Opcional. Segundo secreto de 32+ caracteres, distinto de `MCP_TOKEN`, que habilita aprobar desde un chat. |
-| `MCP_STATUS_CHANGES` | Opcional. Con `true`, quien usa `MCP_APPROVER_TOKEN` también puede encender y apagar anuncios. |
-| `MCP_FILES_ROOT` | Opcional. Carpeta absoluta del servidor desde la que `plan_campaign` puede tomar archivos (`file`). Sin ella, la opción queda apagada. |
+| `MCP_TOKEN` | Clave operadora, de al menos 32 caracteres: prepara cargas, no las aprueba. Sin ella, `/api/mcp` responde 404. Para crearla a mano: `openssl rand -hex 32`. |
+| `MCP_OWNER_EMAIL` | Usuario de OpenBulkAds cuyo token de Meta usa el agente. Sólo hace falta si hay más de un usuario. |
+| `MCP_ALLOWED_ACCOUNTS` | Opcional. IDs de cuentas permitidas, separados por coma. Sin lista, el agente usa las cuentas elegidas en Configuración; si no elegiste ninguna, no accede a ninguna. Con lista, se aplican los dos límites. |
+| `MCP_APPROVER_TOKEN` | Opcional. Clave aprobadora, distinta de `MCP_TOKEN`, para aprobar desde un chat. |
+| `MCP_STATUS_CHANGES` | Opcional. Con `true`, la clave aprobadora también puede encender y apagar anuncios. |
+| `MCP_FILES_ROOT` | Opcional. Carpeta absoluta del servidor desde la que `plan_campaign` puede tomar archivos (`file`). Con el instalador se define con `OPENBULKADS_FILES_DIR`. |
+
+Para apagar la conexión, volvé a correr el instalador con `OPENBULKADS_AGENT=0`.
 
 ### Aprobar desde el chat
 
 Quien se conecta con `MCP_APPROVER_TOKEN` ve `get_run` y `approve_run` (y, con `MCP_STATUS_CHANGES=true`, las herramientas de "Encender y apagar anuncios"). El agente que arma la carga usa `MCP_TOKEN` y no puede aprobarla. El agente aprobador muestra el `preview` de `get_run` y llama a `approve_run` cuando el titular dice que sí. OpenBulkAds confía en que ese agente transmite la respuesta real: dale esa clave sólo al agente con el que hablás.
+
+Con el instalador, creá la clave y conectala por separado:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/matiads/openbulkads/main/install.sh | OPENBULKADS_CHAT_APPROVAL=1 sh
+claude mcp add --scope user openbulkads-aprobar -- \
+  docker compose -f "$HOME/openbulkads/compose.yaml" exec -T app node scripts/mcp-bridge.mjs approver
+```
+
+Las dos claves separan lo que ve cada agente, pero no frenan a un agente que puede ejecutar comandos en la máquina donde corre OpenBulkAds: ése podría usar Docker para llegar a cualquiera de las dos. Si querés una barrera real, instalá OpenBulkAds en otra máquina y dale al agente sólo la clave operadora por HTTP.
 
 ### Encender y apagar anuncios
 
@@ -46,34 +111,7 @@ Con `MCP_STATUS_CHANGES=true`, la clave aprobadora suma `pause_ads`, `preview_ac
 - Al terminar se lee el estado una vez para confirmarlo. Todo queda en Historial.
 - El servidor no puede verificar que el titular dijo que sí: confía en el agente que tiene la clave aprobadora. No se la des a ningún otro.
 
-Tratá `MCP_TOKEN` como una contraseña: quien lo tenga puede leer las cuentas permitidas y enviar planes a Historial. La escritura requiere una aprobación desde la sesión web del titular o con `MCP_APPROVER_TOKEN`. Para revocarlo, cambiá el valor y reiniciá. Es un acceso provisorio: más adelante se reemplaza por claves por usuario.
-
-## Conectar un cliente
-
-Usá la URL con la que accedés a OpenBulkAds (por ejemplo, la de Tailscale) seguida de `/api/mcp`.
-
-**Claude Code**
-
-```bash
-claude mcp add --transport http openbulkads https://ads.example.com/api/mcp \
-  --header "Authorization: Bearer $MCP_TOKEN"
-```
-
-**Otros clientes** (configuración JSON con transporte HTTP):
-
-```json
-{
-  "mcpServers": {
-    "openbulkads": {
-      "type": "http",
-      "url": "https://ads.example.com/api/mcp",
-      "headers": { "Authorization": "Bearer <MCP_TOKEN>" }
-    }
-  }
-}
-```
-
-El servidor es *stateless*: responde JSON a cada `POST` y no abre un stream con `GET` (devuelve 405).
+Tratá `MCP_TOKEN` como una contraseña: quien lo tenga puede leer las cuentas permitidas y enviar planes a Historial. La escritura requiere una aprobación desde la sesión web del titular o con `MCP_APPROVER_TOKEN`. Para revocarlo, cambiá el valor y reiniciá.
 
 ## Herramientas
 
@@ -92,7 +130,9 @@ El servidor es *stateless*: responde JSON a cada `POST` y no abre un stream con 
 | `retry_run` | Retoma una carga: sigue lo pendiente y reintenta sólo lo que no puede duplicar objetos (por ejemplo, una descarga de Drive que falló). | Sí, en pausa |
 | `pause_ads` | Sólo clave aprobadora con `MCP_STATUS_CHANGES`: apaga anuncios. | Sí, apaga |
 | `preview_activation` | Ídem: vista previa de un encendido. | No |
+| `review_activation` | Ídem: registra la revisión de imágenes y producto. Sin ella no se puede encender. | No |
 | `activate_ads` | Ídem: enciende lo que mostró la vista previa. | Sí, enciende |
+| `check_delivery` | Ídem: consulta una vez si los anuncios encendidos empezaron a salir. | No |
 | `get_change` | Ídem: resultado de un encendido o apagado, sin consultar a Meta. | No |
 
 No hay herramientas para borrar ni para editar presupuestos, copys o segmentación.
@@ -113,4 +153,4 @@ Para usar una publicación de Instagram, pasá en `instagramPost` su ID de medio
 - `plan_campaign` cubre sitio web, WhatsApp, Messenger, Instagram Direct y formularios instantáneos, con las mismas validaciones que la UI (botón, número de WhatsApp, identidad de Instagram, formulario). Todavía no cubre el modo "Crear campaña y conjuntos" (varios conjuntos con presupuesto y segmentación propios): para eso usá la UI.
 - `list_drive_folder` lee la página pública de la carpeta (no usa la API de Google). La carpeta tiene que estar compartida como "Cualquier persona con el enlace" y no recorre subcarpetas. Si no se puede leer, el agente te pide los links de cada archivo.
 - Los archivos tienen que pesar menos que el límite de OpenBulkAds (`NEXT_PUBLIC_MEDIA_LIMIT_MB`, 250 MB por defecto). Comprimí los videos más pesados antes de cargarlos.
-- Todo el MCP actúa como un único usuario (`MCP_OWNER_EMAIL`).
+- Todos los agentes actúan como un único usuario de OpenBulkAds.

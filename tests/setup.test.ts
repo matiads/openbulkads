@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { isSetupRequired, assertSetupAllowed } from '../lib/setup-state';
+import { isSetupRequired, assertSetupAllowed, assertSetupCode } from '../lib/setup-state';
 import { setupPath, safeRelativeReturnPath } from '../app/auth-paths';
 
 test('auth-paths exports setupPath returning /setup', () => {
@@ -81,4 +81,11 @@ test('setup wizard selects every account when none is active', async () => {
   const available = [{ id: 'act_3', name: 'Pendiente', account_status: 3 }];
   assert.deepEqual(setupAccountsFromResponse({ data: available }), { accounts: available, selected: ['act_3'] });
   assert.deepEqual(setupAccountsFromResponse({}), { accounts: [], selected: [] });
+});
+
+test('the setup code is required only when the installer generated one', () => {
+  assert.doesNotThrow(() => assertSetupCode(undefined, undefined));
+  assert.doesNotThrow(() => assertSetupCode(undefined, ''));
+  assert.doesNotThrow(() => assertSetupCode(' abc123 ', 'abc123'));
+  for (const wrong of [undefined, null, '', 'abc12', { a: 1 }]) assert.throws(() => assertSetupCode(wrong, 'abc123'), /código de instalación/);
 });

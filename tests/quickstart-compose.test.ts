@@ -15,7 +15,9 @@ type Service = {
   ports?: Array<{ target?: number; published?: string; host_ip?: string }> | null;
   restart?: string;
   user?: string;
-  volumes?: Array<{ type?: string; source?: string; target?: string }> | null;
+  cap_drop?: string[];
+  security_opt?: string[];
+  volumes?: Array<{ type?: string; source?: string; target?: string; read_only?: boolean }> | null;
 };
 type Config = { name?: string; services: Record<string, Service>; volumes?: Record<string, unknown> };
 
@@ -32,7 +34,7 @@ function composeAvailable(): boolean {
 
 function composeConfig(env: Record<string, string>) {
   const base: NodeJS.ProcessEnv = { ...process.env };
-  for (const key of ['OPENBULKADS_IMAGE', 'OPENBULKADS_BIND', 'OPENBULKADS_PORT', ...Object.keys(ENV)]) delete base[key];
+  for (const key of ['OPENBULKADS_IMAGE', 'OPENBULKADS_BIND', 'OPENBULKADS_PORT', 'OPENBULKADS_FILES_DIR', 'SETUP_CODE', 'MCP_TOKEN', 'MCP_APPROVER_TOKEN', 'MCP_OWNER_EMAIL', 'MCP_ALLOWED_ACCOUNTS', 'MCP_STATUS_CHANGES', ...Object.keys(ENV)]) delete base[key];
   return spawnSync('docker', ['compose', '-f', QUICKSTART, '--project-directory', resolve('deploy/quickstart'), 'config', '--format', 'json'], {
     encoding: 'utf8',
     env: { ...base, ...env },
@@ -148,4 +150,22 @@ test('the compose file contains no secret values and no fixed database password'
   assert.doesNotMatch(contents, /postgresql:\/\/[^:\s]+:(?!\$\{)[^@\s]+@/, 'no inline database credentials');
   assert.doesNotMatch(contents, /local_dev_only|changeme|password123/i);
   assert.match(contents, /\$\{POSTGRES_PASSWORD:\?/);
+});
+
+test('the agent channel is optional, its files are read-only and the app runs without extra privileges', (t) => {
+  const config = requireConfig(t);
+  if (!config) return;
+  const app = config.services.app;
+  assert.equal(app.environment?.MCP_TOKEN, '', 'off unless .env has a key');
+  assert.equal(app.environment?.MCP_STATUS_CHANGES, '', 'turning ads on is never a default');
+  assert.deepEqual(app.cap_drop, ['ALL']);
+  assert.deepEqual(app.security_opt, ['no-new-privileges:true']);
+  const custom = requireConfig(t, { ...ENV, OPENBULKADS_FILES_DIR: '/home/ana/openbulkads/files', MCP_TOKEN: 'x'.repeat(64) });
+  if (!custom) return;
+  const files = custom.services.app.volumes?.find(v => v.type === 'bind');
+  assert.equal(files?.source, '/home/ana/openbulkads/files');
+  assert.equal(files?.target, files?.source, 'an agent can use the path it sees on the host');
+  assert.equal(files?.read_only, true);
+  assert.equal(custom.services.app.environment?.MCP_FILES_ROOT, files?.target);
+  assert.equal(JSON.stringify(custom.services.migrate).includes('x'.repeat(64)), false);
 });

@@ -35,7 +35,7 @@ test('repository contracts against PostgreSQL', async () => {
     assert.equal((await repos.settings.get(owner))?.tokenMetadata, '{"checked":1}');
     assert.equal(await repos.connections.updateMetadata(owner, 'token-a', '{"stale":1}'), false);
     assert.deepEqual(await repos.settings.view(owner), { appId: '123', hasAppSecret: true, selectedAccounts: ['1'] });
-    assert.deepEqual(await repos.settings.view('unknown'), { appId: '1638631194443006', hasAppSecret: false, selectedAccounts: null });
+    assert.deepEqual(await repos.settings.view('unknown'), { appId: '', hasAppSecret: false, selectedAccounts: null });
     await repos.connections.upsert(other, 'other', 'second', null);
     assert.equal((await repos.connections.get(other))?.owner, other);
     assert.equal(await repos.connections.get('unknown'), null);

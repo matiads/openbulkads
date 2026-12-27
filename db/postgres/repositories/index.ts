@@ -64,7 +64,7 @@ export function createRepositories(pool: Pool) {
       },
       async view(owner: string) {
         const row = await this.get(owner);
-        return { appId: row?.appId || '1638631194443006', hasAppSecret: Boolean(row?.appSecret), selectedAccounts: row?.selectedAccounts ? JSON.parse(row.selectedAccounts) as string[] : null };
+        return { appId: row?.appId || '', hasAppSecret: Boolean(row?.appSecret), selectedAccounts: row?.selectedAccounts ? JSON.parse(row.selectedAccounts) as string[] : null };
       },
       async upsert(owner: string, values: Partial<Omit<Settings, 'owner'>>): Promise<void> {
         const columns: Record<keyof Omit<Settings, 'owner'>, string> = { appId: 'app_id', appSecret: 'app_secret', selectedAccounts: 'selected_accounts', tokenMetadata: 'token_metadata' };

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { assertSetupAllowed } from '@/lib/setup-state';
+import { assertSetupAllowed, assertSetupCode } from '@/lib/setup-state';
 import { json, fail } from '@/lib/server';
 import { isSameOriginWrite } from '@/lib/write-origin';
 import { MetaError } from '@/lib/meta-core';
@@ -24,6 +24,7 @@ export async function POST(request: Request) {
       throw new MetaError('Cuerpo de solicitud inválido.', 400);
     });
 
+    assertSetupCode(body?.code);
     const validated = adminSchema.parse(body);
 
     const { auth } = await import('@/lib/auth');

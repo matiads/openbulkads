@@ -16,6 +16,11 @@
 #   OPENBULKADS_IMAGE  image to run (default ghcr.io/matiads/openbulkads:latest)
 #   OPENBULKADS_BIND   host address to publish on (default 127.0.0.1)
 #   OPENBULKADS_PORT   host port (default 3000)
+#   OPENBULKADS_FILES_DIR  folder agents may upload ads from (default ./files).
+#                      Mounted read-only at the same path, so a path an agent
+#                      sees on this machine is the path it gives to OpenBulkAds.
+#   SETUP_CODE         one-time code asked by /setup
+#   MCP_*              agent channel; see docs/mcp.md (off without MCP_TOKEN)
 
 # Distinct from the repo's dev stack so both can coexist on one machine.
 name: openbulkads-quickstart
@@ -52,6 +57,8 @@ services:
     image: ${OPENBULKADS_IMAGE:-ghcr.io/matiads/openbulkads:latest}
     command: ["node", "scripts/container-start.mjs", "--migrate-only"]
     restart: "no"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -62,6 +69,10 @@ services:
   app:
     image: ${OPENBULKADS_IMAGE:-ghcr.io/matiads/openbulkads:latest}
     restart: unless-stopped
+    # Reaps the short-lived processes agents open with `docker compose exec`.
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -81,8 +92,19 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set in .env}
       TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?TOKEN_ENCRYPTION_KEY must be set in .env}
       DATABASE_URL: postgresql://openbulkads:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}@postgres:5432/openbulkads
+      SETUP_CODE: ${SETUP_CODE:-}
+      MCP_TOKEN: ${MCP_TOKEN:-}
+      MCP_APPROVER_TOKEN: ${MCP_APPROVER_TOKEN:-}
+      MCP_OWNER_EMAIL: ${MCP_OWNER_EMAIL:-}
+      MCP_ALLOWED_ACCOUNTS: ${MCP_ALLOWED_ACCOUNTS:-}
+      MCP_STATUS_CHANGES: ${MCP_STATUS_CHANGES:-}
+      MCP_FILES_ROOT: ${OPENBULKADS_FILES_DIR:-/files}
     volumes:
       - media:/var/lib/openbulkads/media
+      - type: bind
+        source: ${OPENBULKADS_FILES_DIR:-./files}
+        target: ${OPENBULKADS_FILES_DIR:-/files}
+        read_only: true
     healthcheck:
       test:
         [

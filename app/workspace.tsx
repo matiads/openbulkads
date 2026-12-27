@@ -350,7 +350,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     [clock, setClock] = useState(Date.now());
   const [mcpConfig, setMcpConfig] = useState<{ status: string; accounts: string[] }>({ status: "disabled", accounts: [] });
   const [configOpen, setConfigOpen] = useState(false),
-    [appId, setAppId] = useState("1638631194443006"),
+    [appId, setAppId] = useState(""),
     [appSecret, setAppSecret] = useState(""),
     [hasSecret, setHasSecret] = useState(false),
     [availableAccounts, setAvailableAccounts] = useState<Item[]>([]),
@@ -2746,7 +2746,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
               Desconectar y eliminar token
             </button>
           )}
-          <a className="text-button" href="https://developers.facebook.com/tools/explorer/1638631194443006/" target="_blank" rel="noreferrer">
+          <a className="text-button" href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noreferrer">
             Abrir Graph API Explorer
             <AppIcon icon={ExternalLink} size="secondary" />
           </a>
@@ -2767,10 +2767,10 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
             <DialogDescription>Configurá tu app de Meta y elegí las cuentas que usás en este espacio.</DialogDescription>
           </DialogHeader>
           <section>
-            <h3>Conexión MCP</h3>
+            <h3>Conexión con tu agente (MCP)</h3>
             <p>{mcpConfig.status === "configured" ? "Configurada" : mcpConfig.status === "no_accounts" ? "Sin cuentas habilitadas" : "Deshabilitada para este usuario"}</p>
             {mcpConfig.accounts.length > 0 && <p>Cuentas habilitadas · {mcpConfig.accounts.join(", ")}</p>}
-            <p>Los planes de MCP requieren aprobación en Historial.</p>
+            <p>Lo que arma tu agente se crea recién cuando lo aprobás.</p>
           </section>
           <section>
             <h3>Token de Meta</h3>
