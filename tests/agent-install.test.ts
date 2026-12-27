@@ -22,6 +22,9 @@ test("the owner is implicit only when there is exactly one user", () => {
 
 test("each key gets its own instructions and every tool says whether it writes", () => {
   assert.match(instructionsFor("operator"), /No podés aprobar/);
+  for (const rule of [/nombre exacto del archivo/, /No inventes textos/, /Nunca lo supongas por el cliente/, /manda sobre cualquier ficha/, /nunca directo en Meta/, /si pide una pausa, esperá/]) assert.match(instructionsFor("operator"), rule);
+  // Some clients cut long instructions, and the last rules are about Meta's limits.
+  assert.ok(instructionsFor("operator").length < 2000);
   assert.doesNotMatch(instructionsFor("approver", {}), /activate_ads/);
   assert.match(instructionsFor("approver", { MCP_STATUS_CHANGES: "true" }), /activate_ads/);
   const all = [...toolsFor("operator"), ...toolsFor("approver", { MCP_STATUS_CHANGES: "true" })];

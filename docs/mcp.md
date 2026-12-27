@@ -65,6 +65,19 @@ Usalo por HTTPS o dentro de una red privada como Tailscale. El servidor acepta l
 4. El agente usa `execute_plan` para enviar el plan a **Historial**. Con `submit: true`, `plan_campaign` hace los dos pasos juntos. Aprobás en Historial con **Aprobar y crear en pausa** o en el chat (ver "Aprobar desde el chat"). La ejecución continúa en el servidor.
 5. Sigue el avance con `get_run` y, si algo quedó pendiente, lo retoma con `retry_run`.
 
+## Reglas para preparar una carga
+
+El servidor le manda estas reglas al agente apenas se conecta con la clave operadora:
+
+1. **El nombre del anuncio es el nombre exacto del archivo**, sin la extensión.
+2. **Se reutiliza el copy que ya funciona en ese conjunto**, con el estilo del titular. No se inventan textos, precios ni condiciones.
+3. **El destino sale del pedido o del anuncio base.** Nunca se supone por el cliente.
+4. **Lo que dice el titular en el pedido manda** sobre cualquier ficha o nota del cliente.
+5. **Todo se crea en pausa y siempre desde OpenBulkAds**, para que quede en Historial.
+6. **Los límites de Meta van primero:** sin consultas repetidas y, si Meta pide una pausa, se espera.
+
+El servidor garantiza la creación en pausa y espacia las consultas. El nombre, el copy y el destino dependen del agente: por eso la vista previa los muestra completos antes de aprobar.
+
 ## Configuración
 
 Las variables van en el `.env` del servidor y se aplican al reiniciar (`docker compose up -d`). El instalador ya define `MCP_TOKEN` y la carpeta de archivos.

@@ -24,6 +24,17 @@ Una herramienta autoalojada para que un agente de IA cree anuncios de Meta en lo
 | `db/postgres/`, `drizzle/` | Datos y migraciones |
 | `install.sh`, `deploy/` | Instalador y despliegue |
 
+## Reglas para preparar una carga
+
+Las recibe todo agente que se conecta con la clave operadora. Están en `lib/mcp/server.ts` y en [docs/mcp.md](docs/mcp.md#reglas-para-preparar-una-carga); si cambian, cambialas en los tres lugares.
+
+- El nombre del anuncio es el nombre exacto del archivo, sin la extensión.
+- Se reutiliza el copy que ya funciona en ese conjunto, con el estilo del titular. No se inventan textos ni condiciones.
+- El destino sale del pedido o del anuncio base, nunca se supone por el cliente.
+- Lo que dice el titular en el pedido manda sobre la ficha del cliente.
+- Todo se crea en pausa y siempre desde la app, para que quede en Historial.
+- Los límites de Meta van primero: sin consultas repetidas y, si pide una pausa, se espera.
+
 ## Lo que no se puede romper
 
 - **Todo se crea en pausa.** Encender es una acción aparte, opcional, deshabilitada por defecto y con vista previa.
