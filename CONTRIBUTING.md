@@ -42,7 +42,7 @@ openssl rand -hex 32
    ```
    Completá las claves generadas (`TOKEN_ENCRYPTION_KEY`, etc.) en tu `.env`. Todas
    las variables están documentadas en [`.env.example`](.env.example) y en la
-   [tabla de configuración del README](README.md#configuración).
+   [lista de variables](docs/configuration.md).
 
    La subida de ads exige `MEDIA_ROOT`: una ruta absoluta a una carpeta privada, fuera del web root. Definila en `.env` o, si usás `.env.local`, en ese archivo. Por ejemplo:
 

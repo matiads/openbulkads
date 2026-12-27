@@ -68,7 +68,7 @@ Si ya lo habías instalado y querés cambiar la dirección, editá `~/openbulkad
 
 ### Avanzado: dominio público
 
-Podés ponerlo detrás de un dominio con HTTPS (Caddy, Nginx, Cloudflare Tunnel…), pero queda **bajo tu responsabilidad**: leé primero [SECURITY.md](../SECURITY.md#alcance). En ese caso `OPENBULKADS_URL` tiene que ser tu dominio (`https://ads.tudominio.com`) y el proxy tiene que apuntar a `127.0.0.1:3000`. Para un armado privado más completo con VPN y Caddy, mirá [deploy/README.md](../deploy/README.md) (en inglés).
+Podés ponerlo detrás de un dominio con HTTPS (Caddy, Nginx, Cloudflare Tunnel…), pero queda **bajo tu responsabilidad**: leé primero [SECURITY.md](../SECURITY.md#alcance). En ese caso `OPENBULKADS_URL` tiene que ser tu dominio (`https://ads.tudominio.com`) y el proxy tiene que apuntar a `127.0.0.1:3000`. Creá tu administrador **antes** de publicarlo, servilo sólo por HTTPS y mantené PostgreSQL y el puerto de la app fuera de internet. Si no usaste el instalador, definí `SETUP_CODE`: sin ese código, cualquiera que llegue a la dirección puede crear la cuenta administradora. Para un armado privado más completo con VPN y Caddy, mirá [deploy/README.md](../deploy/README.md) (en inglés).
 
 ## Opciones del instalador
 
