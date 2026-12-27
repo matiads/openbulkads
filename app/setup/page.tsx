@@ -11,5 +11,5 @@ export default async function SetupPage() {
     redirect(signInPath('/'));
   }
 
-  return <SetupWizard />;
+  return <SetupWizard codeRequired={Boolean(process.env.SETUP_CODE)} />;
 }

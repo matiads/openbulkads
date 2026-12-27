@@ -17,6 +17,8 @@
 #   OPENBULKADS_IMAGE         full image reference (overrides VERSION)
 #   OPENBULKADS_REF           git ref the compose file is downloaded from (default main)
 #   OPENBULKADS_COMPOSE_FILE  use this local compose file instead of downloading
+#   OPENBULKADS_AGENT=0       turn the agent channel (MCP) off; 1 turns it back on
+#   OPENBULKADS_CHAT_APPROVAL=1  also create the key that approves loads from a chat
 #   OPENBULKADS_SKIP_PULL=1   do not pull the image (local images)
 #   OPENBULKADS_SKIP_START=1  only prepare the directory, .env and compose file
 #
@@ -85,6 +87,28 @@ set_env_value() {
   )
 }
 
+# Agent channel: its key and the folder agents may upload ads from. Runs on new
+# and existing installs, never replaces a key and never prints one.
+prepare_agent() {
+  mkdir -p files
+  grep -q "^OPENBULKADS_FILES_DIR=" .env || set_env_value .env OPENBULKADS_FILES_DIR "$dir/files"
+  agent_key=$(env_value .env MCP_TOKEN)
+  if [ "${OPENBULKADS_AGENT:-}" = "0" ]; then
+    # An empty line remembers the choice, so later runs do not turn it back on.
+    if [ -n "$agent_key" ] || ! grep -q "^MCP_TOKEN=" .env; then
+      set_env_value .env MCP_TOKEN ""
+      say "==> La conexión para agentes (MCP) queda apagada"
+    fi
+  elif [ -z "$agent_key" ] && { [ "${OPENBULKADS_AGENT:-}" = "1" ] || ! grep -q "^MCP_TOKEN=" .env; }; then
+    set_env_value .env MCP_TOKEN "$(random_hex 32)"
+    say "==> Agregué la conexión para agentes (MCP) en $dir/.env"
+  fi
+  if [ "${OPENBULKADS_CHAT_APPROVAL:-}" = "1" ] && [ -z "$(env_value .env MCP_APPROVER_TOKEN)" ]; then
+    set_env_value .env MCP_APPROVER_TOKEN "$(random_hex 32)"
+    say "==> Agregué la clave para aprobar desde el chat en $dir/.env"
+  fi
+}
+
 # Update one setting in .env (called as: name new old) and say what changed.
 update_setting() {
   [ "$2" = "$3" ] && return 0
@@ -97,6 +121,7 @@ write_env() {
   db_password=$(random_hex 24)
   auth_secret=$(random_hex 32)
   token_key=$(random_key)
+  setup_code=$(random_hex 8)
   (
     umask 077
     cat > "$1" <<ENV
@@ -109,6 +134,7 @@ BETTER_AUTH_URL=$2
 OPENBULKADS_BIND=$3
 OPENBULKADS_PORT=$4
 OPENBULKADS_IMAGE=$5
+SETUP_CODE=$setup_code
 ENV
   )
   chmod 600 "$1"
@@ -175,6 +201,7 @@ main() {
 
   mkdir -p "$dir"
   cd "$dir"
+  dir=$(pwd)
 
   # The compose file is refreshed on every run so updates bring new settings.
   if [ -n "$local_compose" ]; then
@@ -217,6 +244,8 @@ main() {
     write_env .env "$url" "$bind" "$port" "$image"
   fi
 
+  prepare_agent
+
   if [ "${OPENBULKADS_SKIP_START:-}" = "1" ]; then
     say "Listo: preparé $dir sin iniciar nada (OPENBULKADS_SKIP_START=1)."
     return 0
@@ -240,17 +269,28 @@ main() {
     fail "OpenBulkAds no respondió en /api/ready. Mirá los mensajes de arriba o corré 'cd $dir && docker compose logs'."
   fi
 
+  # Only useful until the first administrator exists; harmless afterwards.
+  setup_code=$(env_value .env SETUP_CODE)
+  agent_steps="La conexión para agentes está apagada (OPENBULKADS_AGENT=0)."
+  if [ -n "$(env_value .env MCP_TOKEN)" ]; then
+    agent_steps="Conectar tu agente (MCP). En Claude Code:
+     claude mcp add --scope user openbulkads -- docker compose -f \"$dir/compose.yaml\" exec -T app node scripts/mcp-bridge.mjs operator
+     Otros agentes: https://github.com/$REPO/blob/main/docs/mcp.md
+     Los archivos para anuncios van en $dir/files"
+  fi
+
   cat <<DONE
 
 Listo, OpenBulkAds está funcionando.
 
-  1) Abrí ahora: $url/setup
-  2) Completá /setup YA: hasta que crees el primer administrador, cualquiera
-     que llegue a esa dirección podría quedarse con tu instalación.
+  1) Si es una instalación nueva, abrí este enlace y creá tu administrador:
+     $url/setup${setup_code:+#codigo=$setup_code}
+     No lo compartas: quien lo abra primero se queda con la instalación.
+  2) $agent_steps
 
 Comandos útiles (corrélos dentro de $dir):
   Ver logs:    docker compose logs -f
-  Actualizar:  docker compose pull && docker compose up -d
+  Actualizar:  volvé a correr el instalador (conserva tus claves)
   Detener:     docker compose down
 
 Guía completa: https://github.com/$REPO/blob/main/docs/deploy.md

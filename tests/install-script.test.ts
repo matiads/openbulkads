@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -75,7 +75,13 @@ test('a fresh install writes a private .env with strong generated secrets and th
   assert.equal(env.OPENBULKADS_BIND, '127.0.0.1');
   assert.equal(env.OPENBULKADS_IMAGE, 'ghcr.io/matiads/openbulkads:latest');
 
-  for (const secret of [env.POSTGRES_PASSWORD, env.BETTER_AUTH_SECRET, env.TOKEN_ENCRYPTION_KEY]) {
+  assert.match(env.MCP_TOKEN, /^[0-9a-f]{64}$/);
+  assert.match(env.SETUP_CODE, /^[0-9a-f]{16}$/);
+  assert.equal(env.MCP_APPROVER_TOKEN, undefined, 'approving from a chat is opt-in');
+  assert.equal(env.OPENBULKADS_FILES_DIR, join(realpathSync(dir), 'files'));
+  assert.ok(statSync(env.OPENBULKADS_FILES_DIR).isDirectory());
+
+  for (const secret of [env.POSTGRES_PASSWORD, env.BETTER_AUTH_SECRET, env.TOKEN_ENCRYPTION_KEY, env.MCP_TOKEN]) {
     assert.ok(!result.stdout.includes(secret) && !result.stderr.includes(secret), 'secrets must never be printed');
   }
 });
@@ -285,4 +291,55 @@ test('docker pull and up failures print a Spanish hint and exit non-zero', () =>
   const up = stub('up');
   assert.equal(up.status, 1);
   assert.match(up.stderr, /^Error: No pude iniciar OpenBulkAds\..*puerto.*OPENBULKADS_PORT=/m);
+});
+
+test('the agent channel can be turned off, stays off, and comes back only when asked', () => {
+  const { root, dir } = scratch();
+  const key = () => parseEnv(join(dir, '.env')).MCP_TOKEN;
+  assert.equal(run(root, { OPENBULKADS_DIR: dir, OPENBULKADS_AGENT: '0' }).status, 0);
+  assert.equal(key(), '');
+  assert.equal(run(root, { OPENBULKADS_DIR: dir }).status, 0);
+  assert.equal(key(), '');
+  assert.equal(run(root, { OPENBULKADS_DIR: dir, OPENBULKADS_AGENT: '1' }).status, 0);
+  assert.match(key(), /^[0-9a-f]{64}$/);
+  assert.equal(run(root, { OPENBULKADS_DIR: dir, OPENBULKADS_AGENT: '0' }).status, 0);
+  assert.equal(key(), '');
+});
+
+test('an install made before the agent channel gains it without touching the other values', () => {
+  const { root, dir } = scratch();
+  mkdirSync(dir);
+  const old = { POSTGRES_PASSWORD: 'p', BETTER_AUTH_SECRET: 's', TOKEN_ENCRYPTION_KEY: 'k', BETTER_AUTH_URL: 'http://localhost:3000', OPENBULKADS_PORT: '3000' };
+  writeFileSync(join(dir, '.env'), Object.entries(old).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
+  const result = run(root, { OPENBULKADS_DIR: dir });
+  assert.equal(result.status, 0, result.stderr);
+  const { MCP_TOKEN, OPENBULKADS_FILES_DIR, ...rest } = parseEnv(join(dir, '.env'));
+  assert.deepEqual(rest, old);
+  assert.match(MCP_TOKEN, /^[0-9a-f]{64}$/);
+  assert.ok(OPENBULKADS_FILES_DIR.endsWith('/files'));
+  assert.ok(!result.stdout.includes(MCP_TOKEN));
+});
+
+test('OPENBULKADS_CHAT_APPROVAL adds a separate approver key once', () => {
+  const { root, dir } = scratch();
+  assert.equal(run(root, { OPENBULKADS_DIR: dir, OPENBULKADS_CHAT_APPROVAL: '1' }).status, 0);
+  const first = parseEnv(join(dir, '.env'));
+  assert.match(first.MCP_APPROVER_TOKEN, /^[0-9a-f]{64}$/);
+  assert.notEqual(first.MCP_APPROVER_TOKEN, first.MCP_TOKEN);
+  assert.equal(run(root, { OPENBULKADS_DIR: dir, OPENBULKADS_CHAT_APPROVAL: '1' }).status, 0);
+  assert.deepEqual(parseEnv(join(dir, '.env')), first);
+});
+
+test('the final message gives the setup link and the agent command, and no key', () => {
+  const { root, dir } = scratch();
+  const bin = join(root, 'stub-bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(bin, 'curl'), `#!/bin/sh\necho '{"ready":true}'\n`, { mode: 0o755 });
+  const result = run(root, { OPENBULKADS_DIR: dir, OPENBULKADS_SKIP_START: '0' }, `${bin}:${process.env.PATH}`);
+  assert.equal(result.status, 0, result.stderr);
+  const env = parseEnv(join(dir, '.env'));
+  assert.ok(result.stdout.includes(`http://localhost:3000/setup#codigo=${env.SETUP_CODE}`));
+  assert.match(result.stdout, /claude mcp add .*exec -T app node scripts\/mcp-bridge\.mjs operator/);
+  for (const key of [...SECRETS, 'MCP_TOKEN']) assert.ok(!result.stdout.includes(env[key]), key);
 });

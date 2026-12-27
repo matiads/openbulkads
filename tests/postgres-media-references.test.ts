@@ -102,7 +102,14 @@ test('listProtectedMediaKeys respects job status and JSON shape', async () => {
     );
     await insertJob(badJsonId, 'ready', '{', '{');
 
+    const plan = (key: string) => JSON.stringify({ kind: 'run-plan', ads: [{ source: 'upload', uploadKey: key }] });
+    const approval = (offset: number) => JSON.stringify({ approval: { source: 'mcp', expiresAt: new Date(Date.now() + offset).toISOString() } });
+    await insertJob(randomUUID(), 'pending_approval', plan(`${owner}/pending-plan`), approval(3_600_000));
+    await insertJob(randomUUID(), 'pending_approval', plan(`${owner}/expired-plan`), approval(-3_600_000));
+
     const keys = await listProtectedMediaKeys(pool);
+    assert.equal(keys.has(`${owner}/pending-plan`), true);
+    assert.equal(keys.has(`${owner}/expired-plan`), false);
 
     assert.equal(keys.has(keyDone), false);
     assert.equal(keys.has(`${owner}/done-state`), false);

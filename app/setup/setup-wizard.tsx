@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import {
@@ -13,11 +13,19 @@ import { setupAccountsFromResponse, setupAccountsPath, type SetupAccount as Meta
 
 type Step = 1 | 2 | 3 | 4;
 
-export default function SetupWizard() {
+export default function SetupWizard({ codeRequired = false }: { codeRequired?: boolean }) {
   const router = useRouter();
   const [currentStep, setCurrentStep] = useState<Step>(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // The installer's link carries the code in the fragment, which browsers never send to a server or proxy log.
+  const [setupCode, setSetupCode] = useState("");
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.hash.slice(1)).get("codigo");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the fragment only exists in the browser
+    if (code) setSetupCode(code);
+  }, []);
 
   // Step 1: Admin
   const [adminName, setAdminName] = useState("");
@@ -66,6 +74,7 @@ export default function SetupWizard() {
           name: adminName.trim(),
           email: adminEmail.trim(),
           password: adminPassword,
+          ...(codeRequired ? { code: setupCode.trim() } : {}),
         }),
       });
 
@@ -278,12 +287,26 @@ export default function SetupWizard() {
               </p>
 
               <form onSubmit={handleCreateAdmin}>
+                {codeRequired && (
+                  <label className="field">
+                    <span>Código de instalación</span>
+                    <input
+                      type="text"
+                      required
+                      autoComplete="off"
+                      value={setupCode}
+                      onChange={(e) => setSetupCode(e.target.value)}
+                      disabled={busy}
+                    />
+                    <small>Viene en el enlace que mostró el instalador. También está en SETUP_CODE, dentro del archivo .env.</small>
+                  </label>
+                )}
                 <label className="field">
                   <span>Nombre completo</span>
                   <input
                     type="text"
                     required
-                    placeholder="Ej. Matias Aguirre"
+                    placeholder="Ej. Ana Pérez"
                     value={adminName}
                     onChange={(e) => setAdminName(e.target.value)}
                     disabled={busy}
@@ -296,7 +319,7 @@ export default function SetupWizard() {
                     type="email"
                     required
                     autoComplete="username"
-                    placeholder="mati@ejemplo.com"
+                    placeholder="vos@ejemplo.com"
                     value={adminEmail}
                     onChange={(e) => setAdminEmail(e.target.value)}
                     disabled={busy}
@@ -321,7 +344,7 @@ export default function SetupWizard() {
                 <button
                   type="submit"
                   className="primary"
-                  disabled={busy || !adminName || !adminEmail || adminPassword.length < 8}
+                  disabled={busy || (codeRequired && !setupCode) || !adminName || !adminEmail || adminPassword.length < 8}
                   style={{ marginTop: "12px" }}
                 >
                   {busy ? <Loader2 className="spin" size={18} /> : null}
@@ -457,7 +480,7 @@ export default function SetupWizard() {
                     <span>App ID</span>
                     <input
                       type="text"
-                      placeholder="Ej. 1638631194443006"
+                      placeholder="Ej. 1234567890123456"
                       value={appId}
                       onChange={(e) => setAppId(e.target.value)}
                     />

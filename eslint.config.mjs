@@ -28,6 +28,8 @@ const eslintConfig = defineConfig([
       "lib/attribution-recovery.ts",
       "lib/batch-core.ts",
       "lib/campaign-build.ts",
+      "lib/job-create.ts", // Job creation moved verbatim out of app/api/jobs/route.ts.
+      "lib/job-runner.ts", // Step engine moved verbatim out of app/api/jobs/route.ts.
       "lib/lead-form.ts",
       "lib/media-retry.ts",
       "lib/media.ts",

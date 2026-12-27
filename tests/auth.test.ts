@@ -209,3 +209,31 @@ test('interactive password prompt returns the secret without echoing it', () => 
   assert.equal(answer, 'hunter2-secret');
   assert.doesNotMatch(captured, /hunter2-secret/);
 });
+
+test('sign-in attempts are rate limited in every mode', () => {
+  assert.equal(authOptions.rateLimit.enabled, true);
+  assert.deepEqual(authOptions.rateLimit.customRules['/sign-in/email'], { window: 60, max: 5 });
+});
+
+test('internal failures are never returned to the client, user-facing errors are', async () => {
+  setup();
+  const { fail } = await loadServer() as unknown as { fail: (error: unknown) => Response };
+  const original = console.error;
+  console.error = () => {};
+  try {
+    for (const error of [
+      Object.assign(new Error('Failed query: select secret'), { query: 'select secret' }),
+      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED', syscall: 'connect' }),
+      Object.assign(new Error('relation "user" does not exist'), { severity: 'ERROR', code: '42P01' }),
+    ]) {
+      const response = fail(error);
+      assert.equal(response.status, 500);
+      assert.doesNotMatch(await response.text(), /secret|127\.0\.0\.1|relation/);
+    }
+  } finally {
+    console.error = original;
+  }
+  const visible = fail(new Error('Elegí un anuncio base.'));
+  assert.equal(visible.status, 400);
+  assert.equal((await visible.json()).error, 'Elegí un anuncio base.');
+});

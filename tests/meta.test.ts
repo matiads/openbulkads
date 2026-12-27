@@ -469,6 +469,24 @@ test("Only failed preparation with the known stream error can be retried without
   assert.equal(canRetryMediaPreparation({ ...job, state: { ...job.state, adId: "123" } }), false);
 });
 
+import { canRetryDriveDownload, canResumeRejectedJob } from "../lib/media-retry";
+test("A failed Drive download during preparation can be retried because Meta was never touched", () => {
+  const job = {
+    kind: "ad",
+    status: "failed",
+    state: { stage: "prepare", error: "No se pudo descargar de Drive. Revisá el acceso mediante enlace." },
+  };
+  assert.equal(canRetryDriveDownload(job), true);
+  assert.equal(canResumeRejectedJob(job), true);
+  assert.equal(canRetryDriveDownload({ ...job, state: { ...job.state, error: "The operation was aborted due to timeout" } }), true);
+  assert.equal(canRetryDriveDownload({ ...job, status: "uncertain" }), false);
+  assert.equal(canRetryDriveDownload({ ...job, kind: "template" }), false);
+  assert.equal(canRetryDriveDownload({ ...job, state: { ...job.state, stage: "upload" } }), false);
+  assert.equal(canRetryDriveDownload({ ...job, state: { ...job.state, imageHash: "abc" } }), false);
+  assert.equal(canRetryDriveDownload({ ...job, state: { ...job.state, key: "alice/file" } }), false);
+  assert.equal(canRetryDriveDownload({ ...job, state: { ...job.state, error: "Drive devolvió una página de acceso o permisos." } }), false);
+});
+
 import { canRetryDevelopmentAd } from "../lib/media-retry";
 test("Publishing recovery resumes only a definite development-mode rejection with an existing creative", () => {
   const job = {

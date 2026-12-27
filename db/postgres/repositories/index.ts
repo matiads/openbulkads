@@ -64,7 +64,7 @@ export function createRepositories(pool: Pool) {
       },
       async view(owner: string) {
         const row = await this.get(owner);
-        return { appId: row?.appId || '1638631194443006', hasAppSecret: Boolean(row?.appSecret), selectedAccounts: row?.selectedAccounts ? JSON.parse(row.selectedAccounts) as string[] : null };
+        return { appId: row?.appId || '', hasAppSecret: Boolean(row?.appSecret), selectedAccounts: row?.selectedAccounts ? JSON.parse(row.selectedAccounts) as string[] : null };
       },
       async upsert(owner: string, values: Partial<Omit<Settings, 'owner'>>): Promise<void> {
         const columns: Record<keyof Omit<Settings, 'owner'>, string> = { appId: 'app_id', appSecret: 'app_secret', selectedAccounts: 'selected_accounts', tokenMetadata: 'token_metadata' };
@@ -97,6 +97,9 @@ export function createRepositories(pool: Pool) {
       },
       async get(id: string, owner: string): Promise<Job | null> {
         return (await pool.query<Job>(`SELECT ${jobFields} FROM jobs WHERE id=$1 AND owner=$2`, [id, owner])).rows[0] ?? null;
+      },
+      async listRun(owner: string, runId: string): Promise<Job[]> {
+        return (await pool.query<Job>(`SELECT ${jobFields} FROM jobs WHERE owner=$1 AND payload::jsonb->>'runId'=$2 ORDER BY created ASC,id ASC`, [owner, runId])).rows;
       },
       async list(owner: string): Promise<Job[]> {
         return (await pool.query<Job>(`SELECT ${jobFields} FROM jobs WHERE owner=$1 ORDER BY created DESC LIMIT 50`, [owner])).rows;

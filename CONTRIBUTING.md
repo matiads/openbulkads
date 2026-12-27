@@ -88,7 +88,7 @@ Al ingresar por primera vez (`http://localhost:3000`), la aplicación detecta qu
 - **Paso 3 · App ID & Cuentas Publicitarias:** Opcional para ingresar tu App ID / Secret (canje de token largo) y elegir qué cuentas publicitarias vas a usar en el workspace.
 - **Paso 4 · Listo:** La sesión se inicia automáticamente y entrás directo al Workspace con todo configurado.
 
-> **Seguridad estricta (fail-closed):** En cuanto se registra el primer usuario, la ruta `/setup` y sus endpoints quedan permanentemente bloqueados (devuelven 404). El registro público queda deshabilitado para proteger tu servidor.
+> **Seguridad estricta (fail-closed):** En cuanto se registra el primer usuario, la ruta `/setup` y sus endpoints quedan bloqueados: la página redirige y la API responde 403. Con `SETUP_CODE` definido, además pide ese código (el instalador lo genera solo). El registro público queda deshabilitado para proteger tu servidor.
 >
 > *Alternativa por consola:* Si preferís dar de alta al administrador sin usar la interfaz web (ej. automatizaciones o entornos sin navegador), podés correr `npm run admin:create`.
 
@@ -135,6 +135,7 @@ npm run lint            # eslint
 npm test                # suite empaquetada
 npm run test:db         # requiere PostgreSQL en ejecución
 npm run build           # build de producción
+docker build -t openbulkads:test . && sh scripts/test-install.sh openbulkads:test   # instalación real, opcional
 ```
 
 El CI corre lo mismo en cada PR. Las PRs deben quedar en verde.

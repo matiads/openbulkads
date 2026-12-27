@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: openbulkads_dev
       POSTGRES_PASSWORD: local_dev_only

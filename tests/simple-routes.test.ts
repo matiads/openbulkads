@@ -13,6 +13,10 @@ const virtual: Record<string, string> = {
     export const meta=(...args)=>globalThis.routeFakes.meta(...args);
     export const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
     export const fail=(error)=>json({error:error.message||'No se pudo completar la operación.',code:error.code,trace:error.trace,wait:error.wait},[401,403,429].includes(error.code)?error.code:400);`,
+  'mcp/scope': 'export const mcpStatus=async()=>({status:"disabled",accounts:[]});',
+  'job-create': 'export const createJob=(...args)=>globalThis.routeFakes.createJob(...args);',
+  'run-approval': 'export const prepareRunStart=(...args)=>globalThis.routeFakes.prepareRunStart(...args);',
+  'schedule-run': 'export const scheduleRun=(...args)=>globalThis.routeFakes.scheduleRun(...args);',
   repositories: 'export const repositories=()=>globalThis.routeFakes.repositories;',
   settings: 'export const settings=(...args)=>globalThis.routeFakes.settings(...args); export const credentials=(...args)=>globalThis.routeFakes.credentials(...args);',
   'meta-core': 'export const graph=(...args)=>globalThis.routeFakes.graph(...args); export const allPages=(...args)=>globalThis.routeFakes.allPages(...args); export const account=(value)=>globalThis.routeFakes.account(value); export const id=(value)=>value; export const driveUrl=(value)=>globalThis.routeFakes.driveUrl(value);',
@@ -69,7 +73,7 @@ function setup() {
         delete: async () => { expected = ''; settings.tokenMetadata = null; },
       },
       settings: {
-        view: async () => ({ appId: settings.appId || '1638631194443006', hasAppSecret: Boolean(settings.appSecret), selectedAccounts: settings.selectedAccounts ? JSON.parse(settings.selectedAccounts) : null }),
+        view: async () => ({ appId: settings.appId || '', hasAppSecret: Boolean(settings.appSecret), selectedAccounts: settings.selectedAccounts ? JSON.parse(settings.selectedAccounts) : null }),
         upsert: async (_owner: string, values: object) => Object.assign(settings, values),
         clearCredentials: async () => { settings.appSecret = null; settings.tokenMetadata = null; },
       },
@@ -95,7 +99,7 @@ test('migrated route bodies, status mapping, origin and stale transitions', asyn
   await expectResponse(await connection.GET(request('connection')), 200, { connected: true, name: 'A', canExtend: false, metadata: null });
   await expectResponse(await connection.POST(request('connection', 'POST', { token: 'bad' })), 400, { error: 'Token inválido.' });
   await expectResponse(await connection.POST(request('connection', 'POST', { token: '12345678901234567890' })), 200, { connected: true, name: 'A', canExtend: false, metadata: null });
-  await expectResponse(await settings.GET(request('settings')), 200, { appId: '1638631194443006', hasAppSecret: false, selectedAccounts: null });
+  await expectResponse(await settings.GET(request('settings')), 200, { appId: '', hasAppSecret: false, selectedAccounts: null, mcp: { status: 'disabled', accounts: [] } });
   fakes.credentials = async () => ({ appId: '123', secret: 'secret' });
   fakes.inspectToken = async () => { state.replaceToken(); return { valid: true }; };
   await expectResponse(await connection.PATCH(request('connection', 'PATCH', { action: 'inspect' })), 200, { connected: true, name: 'A', canExtend: false, metadata: null });
@@ -103,7 +107,7 @@ test('migrated route bodies, status mapping, origin and stale transitions', asyn
   fakes.credentials = async () => null;
   fakes.inspectToken = async () => ({ valid: true });
   await expectResponse(await settings.POST(request('settings', 'POST', { action: 'credentials', appId: '123', secret: '1234567890123456' })), 200, { saved: true });
-  await expectResponse(await settings.GET(request('settings')), 200, { appId: '123', hasAppSecret: true, selectedAccounts: null });
+  await expectResponse(await settings.GET(request('settings')), 200, { appId: '123', hasAppSecret: true, selectedAccounts: null, mcp: { status: 'disabled', accounts: [] } });
   await expectResponse(await settings.POST(request('settings', 'POST', { action: 'accounts', selectedAccounts: null })), 200, { saved: true, selectedAccounts: null });
   await expectResponse(await settings.DELETE(request('settings', 'DELETE')), 200, { saved: true });
   await expectResponse(await presets.GET(request('presets?account=1')), 200, { data: [] });
@@ -164,3 +168,24 @@ test('Drive filename lookup falls back to a stable id-derived name and rejects a
   }
 });
 
+
+test('web run submission and approval schedule the same executor only after owner checks', async () => {
+  setup();
+  const route = await loadRoute('runs');
+  const runId = '11111111-1111-4111-8111-111111111111';
+  const calls: unknown[][] = [];
+  fakes.createJob = async (...args: unknown[]) => { calls.push(['create', ...args]); };
+  fakes.prepareRunStart = async (...args: unknown[]) => { calls.push(['check', ...args]); };
+  fakes.scheduleRun = (...args: unknown[]) => { calls.push(['schedule', ...args]); };
+  const plan = { kind: 'run-plan', runId, ads: [] };
+  await expectResponse(await route.POST(request('runs', 'POST', { action: 'start', plan })), 200, { runId, status: 'started' });
+  await expectResponse(await route.POST(request('runs', 'POST', { action: 'approve', runId })), 200, { runId, status: 'started' });
+  const foreign = new Request('https://app.test/api/runs', {
+    method: 'POST', headers: { origin: 'https://elsewhere.test' }, body: JSON.stringify({ action: 'approve', runId }),
+  });
+  assert.equal((await route.POST(foreign)).status, 403);
+  assert.deepEqual(calls, [
+    ['create', 'alice', plan], ['check', 'alice', runId, 'retry'], ['schedule', 'alice', runId],
+    ['check', 'alice', runId, 'approve'], ['schedule', 'alice', runId],
+  ]);
+});

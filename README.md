@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>Carga masiva de anuncios en Meta, en tu propia infraestructura.</strong>
+  <strong>Tu agente de IA carga los anuncios de Meta en lote. Vos aprobás.</strong>
 </p>
 
 <p align="center">
@@ -20,104 +20,97 @@
 
 ## ¿Qué es OpenBulkAds?
 
-OpenBulkAds es una herramienta **gratuita y de código abierto** para **crear muchos anuncios de Meta a la vez**, sin planillas ni trabajo repetitivo. Conectás tu cuenta de Meta y la herramienta arma los anuncios por vos — siempre **en pausa**, para que los revises antes de activar.
+OpenBulkAds es una herramienta **gratuita y de código abierto** para que un agente de IA (Claude Code, Codex, Cursor u otro compatible con MCP, el estándar para conectar agentes con herramientas) **cree muchos anuncios de Meta a la vez**. Le pasás los archivos y le contás qué querés; el agente arma la carga, vos ves la vista previa completa y, cuando la aprobás, los anuncios se crean **en pausa**.
 
-Lo que la hace distinta: **corre en tu propia infraestructura**. Tu token de Meta y tus archivos nunca salen de tus servidores. No hay un tercero en el medio.
+**Corre en tu propia máquina o servidor.** Tu token de Meta se guarda cifrado ahí, el agente nunca lo ve, y tus archivos van directo a Meta.
+
+¿No usás agentes o preferís hacerlo a mano? El **panel web** hace las mismas cargas, y es donde conectás Meta, aprobás y mirás el historial.
 
 > **Proyecto independiente.** OpenBulkAds no está afiliado ni respaldado por Meta. Lo usás bajo tu responsabilidad y respetando las políticas de Meta.
 
-## ¿Para quién es?
+## ¿Cómo funciona?
 
-Para gente de *paid media* —media buyers, agencias, freelancers— que:
-
-- Sube muchos anuncios por día y está cansado de hacerlo uno por uno.
-- Quiere tener el control de sus datos y no depender de un servicio externo.
-
-No hace falta ser técnico para **usarlo**. Para **instalarlo** sí conviene una mano técnica (o tu equipo de IT); una vez montado, el día a día es simple. Ver la [parte técnica](#instalación-y-despliegue-parte-técnica).
-
-## ¿Qué podés hacer?
-
-- 📦 **Cargar anuncios en lote** — hasta 20 por vez, reutilizando un creativo o subiendo imágenes (JPG/PNG) y videos (MP4/MOV).
-- 📋 **Copiar una campaña** con sus conjuntos (sin los anuncios), todo en pausa, revisando presupuesto y audiencia antes.
-- 🆕 **Crear una campaña nueva desde un modelo** — tomás la configuración de un conjunto que ya funciona y armás una campaña desde cero.
-- 🎬 **Subir videos pesados** (hasta 250 MB) desde tu compu o un link público de Google Drive.
-- 💾 **Guardar presets** por cuenta: campaña, conjunto, identidad, textos y distribución, listos para reusar.
-- 📜 **Historial completo** con los IDs y errores de Meta, para que nunca cargues algo dos veces por error.
-
-## ¿Cómo funciona? (en 3 pasos)
-
-1. **Conectás tu token de Meta** una vez (necesita permisos `ads_management` y `ads_read`).
-2. **Elegís los archivos o links** y a qué campaña o conjunto van.
-3. **OpenBulkAds crea los anuncios en pausa.** Vos los revisás y activás desde Ads Manager cuando quieras.
+1. **Le pedís al agente** algo como: *"Subí estos 12 videos a la campaña de Demo Store, copiando el anuncio que ya funciona, con este texto"*.
+2. **El agente arma el plan** y te muestra campaña, conjunto y, por anuncio, archivo, texto, botón y destino. Todavía no se creó nada.
+3. **Vos aprobás** en el panel (o en el chat, si lo habilitás) y OpenBulkAds crea todo en pausa.
 
 <p align="center"><img src="docs/demo.gif" alt="OpenBulkAds creando anuncios de Meta en lote, en pausa" width="100%"></p>
 
 <p align="center"><sub>Demo con datos ficticios: 3 anuncios creados en pausa en pocos clics.</sub></p>
 
+## ¿Qué puede hacer el agente?
+
+- 📦 **Cargar hasta 20 anuncios por vez** con imágenes (JPG/PNG) y videos (MP4/MOV, hasta 250 MB): archivos de tu máquina, links públicos de Google Drive, creativos existentes o publicaciones de Instagram.
+- 🆕 **Usar un conjunto existente, crear uno nuevo o una campaña nueva**, copiando la configuración de un anuncio que ya funciona.
+- 💬 **Personalizar WhatsApp**: el saludo y el mensaje ya escrito que manda el cliente, por anuncio.
+- 🔎 **Buscar** cuentas, campañas y anuncios, y seguir el estado de cada carga.
+- 🔌 **Encender y apagar anuncios**, con una revisión previa. Es [opcional](docs/mcp.md#encender-y-apagar-anuncios) y viene deshabilitado.
+
+Desde el panel también podés copiar una campaña con sus conjuntos, guardar presets y ver el historial con los IDs y errores de Meta. Destinos soportados: sitio web, WhatsApp, Instagram Direct, Messenger y formularios instantáneos. Carruseles, catálogos y creativos dinámicos nuevos requieren adaptación. Detalle en la [guía para agentes (MCP)](docs/mcp.md).
+
 ## Pensado para no romper nada
 
-OpenBulkAds es deliberadamente cuidadoso con tu cuenta:
+- **El agente propone, vos aprobás.** La clave que recibe el agente sólo prepara cargas: el servidor le rechaza aprobarlas.
+- **Se crea lo que viste.** El plan va firmado: si algo cambia después de la vista previa, no se ejecuta.
+- **Nunca** borra anuncios ni edita sus textos, presupuesto o segmentación.
+- Si una operación queda dudosa (se cortó internet, Meta respondió raro), **no la reintenta sola**: avisa para que revises y evites duplicados.
+- **Cuida los límites de Meta**: espacia las consultas y espera cuando hace falta.
 
-- **Nunca** activa, borra ni modifica anuncios que ya existen.
-- Si una operación queda dudosa (se cortó internet, Meta respondió raro), **no la reintenta sola**: te avisa para que revises y evites duplicados.
-- Respeta los límites que marca Meta y pausa cuando hace falta.
+## ¿Y el conector oficial de Meta?
 
-Creativos nuevos soportados hoy: **sitio web, WhatsApp e Instagram Direct**. Carruseles, formularios, catálogos y creativos dinámicos requieren adaptación.
+Meta tiene su propio [conector para agentes](https://developers.facebook.com/documentation/ads-commerce/ads-ai-connectors/ads-mcp-server/ads-mcp-server-overview). Sirve para reportes, audiencias, catálogos y cambios puntuales, y no hay que instalar nada. OpenBulkAds se ocupa de otra parte: **cargar muchos anuncios desde tus archivos**, con una aprobación que exige el servidor y un historial que evita duplicados. Se pueden usar juntos.
 
 ## In English
 
-OpenBulkAds is a **free, open-source, self-hosted tool to create Meta (Facebook/Instagram) ads in bulk**. Connect a Meta user token with `ads_management` and `ads_read`, pick your files or public Google Drive links and the target campaign or ad set, and OpenBulkAds creates the ads, always **paused**, so you can review them in Ads Manager before going live.
+OpenBulkAds is a **free, open-source, self-hosted tool that lets your AI agent create Meta (Facebook/Instagram) ads in bulk**. Give your agent the files and the brief; it prepares the load over MCP, you review the full preview and approve it, and the ads are created **paused**. A web panel covers the same loads by hand, and is where you connect Meta, approve and check history.
 
-- **Bulk ad creation:** up to 20 ads per run, reusing a creative or uploading images (JPG/PNG) and videos (MP4/MOV, up to 250 MB).
-- **Campaign copy and campaign-from-template:** duplicate a campaign with its ad sets (without the ads), or build a new one from an ad set that already works.
-- **Presets and full history:** reusable presets per ad account and a run history with Meta IDs and errors.
-- **Safe by design:** it never activates, deletes, or edits existing ads, and it never auto-retries an uncertain operation, to avoid duplicates.
-- **Your infrastructure:** your Meta token (encrypted at rest) and your media never leave your servers. Recommended deployment is a private network or VPN such as Tailscale.
+- **Bulk creation:** up to 20 ads per run from local files, public Google Drive links, existing creatives or Instagram posts, into an existing ad set, a new ad set or a new campaign.
+- **The agent proposes, you approve:** the agent's key can only prepare loads. Approval happens in the panel, or in a chat if you create a second key.
+- **Safe by design:** signed plans, no deletes, no edits to copy, budget or targeting, and no automatic retry of an uncertain write. Turning ads on or off is optional and disabled by default.
+- **Your infrastructure:** your Meta token is encrypted at rest on your machine and the agent never sees it.
 
-**Install in one command** (needs Docker; runs on a PC, server or VPS, listens on `127.0.0.1` by default; open `/setup` right away to create the first admin):
+**Install in one command** (needs Docker; listens on `127.0.0.1` by default):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/matiads/openbulkads/main/install.sh | sh
 ```
 
-See [docs/deploy.md](docs/deploy.md) (Spanish) or, for AI agents, [INSTALL-AGENT.md](INSTALL-AGENT.md).
-
-The UI and the setup guide below are in Spanish; the commands are the same in any language. Production deployment is documented in English in [deploy/README.md](deploy/README.md). OpenBulkAds is an independent project and is not affiliated with or endorsed by Meta.
+AI agents: follow [INSTALL-AGENT.md](INSTALL-AGENT.md). The UI and most guides are in Spanish; production deployment is documented in English in [deploy/README.md](deploy/README.md). OpenBulkAds is an independent project, not affiliated with or endorsed by Meta.
 
 ---
 
-## Instalación y despliegue (parte técnica)
+## Instalación
 
-### Instalación en un comando
+Lo único que necesitás es [Docker](https://docs.docker.com/get-docker/), en tu PC, un servidor o un VPS.
 
-Con [Docker](https://docs.docker.com/get-docker/) instalado (en tu PC, un servidor o un VPS):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/matiads/openbulkads/main/install.sh | sh
-```
-
-- Baja la imagen publicada y arma la app con su base de datos PostgreSQL, en `~/openbulkads`.
-- Genera claves seguras en un `.env` (solo la primera vez; volver a correrlo no las cambia).
-- Espera a que esté lista y te muestra la dirección: **abrí `/setup` y completalo enseguida**, porque hasta crear el primer administrador está abierto a cualquiera que llegue a esa dirección.
-
-Por defecto solo escucha en tu propia máquina (`127.0.0.1`). La guía paso a paso (acceso con Tailscale, actualizar, backup, desinstalar) está en [docs/deploy.md](docs/deploy.md).
-
-### ¿Querés que un agente lo instale?
+### Que lo instale tu agente
 
 Pegale esto a tu agente de IA (Claude Code, Codex, etc.):
 
 ```text
-Instalá OpenBulkAds siguiendo las instrucciones de https://raw.githubusercontent.com/matiads/openbulkads/main/INSTALL-AGENT.md y avisame cuando tenga que completar /setup.
+Instalá OpenBulkAds siguiendo https://raw.githubusercontent.com/matiads/openbulkads/main/INSTALL-AGENT.md, conectate y pasame el enlace para crear mi usuario.
 ```
 
-Las instrucciones para agentes están en [INSTALL-AGENT.md](INSTALL-AGENT.md): el agente verifica cada paso, nunca muestra tus claves y te deja el `/setup` a vos.
+El agente instala, comprueba cada paso y se conecta. A vos te quedan dos cosas en el navegador: crear tu usuario y pegar tu [token de Meta](docs/meta-token.md).
+
+### O en un comando
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/matiads/openbulkads/main/install.sh | sh
+```
+
+- Baja la imagen publicada y arma la app con su base de datos en `~/openbulkads`.
+- Genera claves seguras en un `.env` privado. Volver a correrlo no las cambia.
+- Al terminar te muestra un **enlace personal** para crear tu administrador y el comando para conectar tu agente.
+
+Por defecto sólo se puede entrar desde esa misma máquina. Acceso con Tailscale, actualizar, backup y desinstalar: [docs/deploy.md](docs/deploy.md).
 
 ### Ponerlo en producción
 
 Hay dos modalidades:
 
 1. **Red privada / VPN (recomendado):** la app y tus datos quedan aislados de internet (por ejemplo con [Tailscale](https://tailscale.com/)). Un solo `docker compose` levanta la app y un proxy interno (Caddy con HTTPS y certificados privados) en la IP de tu VPN.
-2. **Dominio público con reverse proxy (avanzado, bajo tu responsabilidad):** detrás de Caddy, Nginx, Traefik o Cloudflare Tunnel. Antes de exponerla, leé los requisitos mínimos en [SECURITY.md](SECURITY.md#alcance) y completá `/setup` **antes** de publicarla: hasta que exista el primer usuario, cualquiera que llegue a la URL puede crear la cuenta administradora. Servila solo por HTTPS, mantené PostgreSQL y el puerto de la app fuera de internet, y configurá `APP_DOMAIN=ads.mi-dominio.com` y `BETTER_AUTH_URL=https://ads.mi-dominio.com`.
+2. **Dominio público con reverse proxy (avanzado, bajo tu responsabilidad):** detrás de Caddy, Nginx, Traefik o Cloudflare Tunnel. Antes de exponerla, leé los requisitos mínimos en [SECURITY.md](SECURITY.md#alcance) y completá `/setup` **antes** de publicarla. Si no usaste el instalador, definí `SETUP_CODE`: sin ese código, cualquiera que llegue a la URL puede crear la cuenta administradora. Servila solo por HTTPS, mantené PostgreSQL y el puerto de la app fuera de internet, y configurá `APP_DOMAIN=ads.mi-dominio.com` y `BETTER_AUTH_URL=https://ads.mi-dominio.com`.
 
 La guía completa —secretos, certificados, proxies externos y límite de subida de archivos, **backups**, actualizaciones y rollback— está en **[deploy/README.md](deploy/README.md)** (en inglés).
 
@@ -141,6 +134,13 @@ Las variables están documentadas en [`.env.example`](.env.example). Las princip
 | `ALLOWED_DEV_ORIGINS` | no | Hostnames adicionales permitidos en `next dev` (opcional; el host de `BETTER_AUTH_URL` se incluye automáticamente). |
 | `MEDIA_ROOT` | sí | Carpeta privada donde se guardan los archivos, fuera del web root. |
 | `NEXT_PUBLIC_MEDIA_LIMIT_MB` | no | Límite de tamaño por archivo en MB (default 250). Cambiarlo requiere reconstruir. |
+| `SETUP_CODE` | no | Código que pide `/setup` para crear el primer administrador. El instalador lo genera solo. |
+| `MCP_TOKEN` | no | Activa la conexión para agentes en `/api/mcp`: secreto de 32+ caracteres. Sin él, queda apagada. El instalador lo genera solo. Ver [docs/mcp.md](docs/mcp.md). |
+| `MCP_OWNER_EMAIL` | con más de un usuario | Usuario de OpenBulkAds cuyo token de Meta usa el agente. Con un solo usuario se usa ese. |
+| `MCP_ALLOWED_ACCOUNTS` | no | Limita al agente a estas cuentas. Sin lista, usa las elegidas en Configuración. |
+| `MCP_APPROVER_TOKEN` | no | Segundo secreto, distinto de `MCP_TOKEN`, para aprobar cargas desde un chat. |
+| `MCP_STATUS_CHANGES` | no | Con `true`, la clave aprobadora puede encender y apagar anuncios. |
+| `MCP_FILES_ROOT` | no | Carpeta absoluta desde la que el agente puede subir archivos. |
 
 ### Desarrollo local
 

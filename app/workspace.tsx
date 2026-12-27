@@ -26,8 +26,19 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { plannedStructureNames, targetSetId } from "@/lib/upload-plan";
 import { mediaLimitMb } from "@/lib/media-limit";
 import { clientId } from "@/lib/client-id";
+import { runTarget } from "@/lib/run-target";
+import { INSTAGRAM_WEB_CTAS, supportsInstagramWebDestination } from "@/lib/instagram-post";
 type Item = { id: string; name: string; [k: string]: any };
+type InstagramPost = { permalink?: string; id: string; caption?: string; type?: string; thumbnail?: string };
+type InstagramPostPage = { instagram: string; username?: string; posts: InstagramPost[]; after?: string };
+
+const usesUploadedMedia = (source: string) => source === "drive" || source === "upload";
+
 type Row = {
+  instagramReference?: string;
+  instagramCta?: string;
+  instagramLink?: string;
+  instagramPost?: { post: InstagramPost; page: string; instagram: string; account: string };
   nameAuto?: boolean;
   resolvedDrive?: string;
   useCommon: boolean;
@@ -102,10 +113,59 @@ function groupJobRuns(jobs: any[]): JobRun[] {
     group.status = group.jobs.length ? group.jobs.reduce((status, job) => (priority[job.status] > priority[status] ? job.status : status), "done") : "ready";
     if (group.plan && group.jobs.length < Number(group.plan.payload.runTotal) && group.status === "done") group.status = "ready";
   }
+  for (const group of groups.values()) if (group.jobs[0]?.kind === "status-change") group.status = group.jobs[0].status;
   return [...groups.values()].sort((a, b) => b.created - a.created);
 }
 type RunSummary = { completed: number; expected: number; current: any; badgeKey: string; badgeText: string; bucket: "done" | "failed" | "review" | "progress"; canResume: boolean };
+// Turning ads on or off is one job with its own list of results; it is asked for and approved in the chat.
+function statusChangeSummary(job: any): RunSummary {
+  const items: any[] = job.state?.items || [];
+  const completed = items.filter((item) => item.result === "done").length;
+  const expired = job.status === "pending_approval" && Date.parse(job.state?.expiresAt || "") < Date.now();
+  // Same rule as describeChange: no news for five minutes past any wait means the server was cut off midway.
+  const interrupted = job.status === "applying" && Date.now() > Math.max(Number(job.updated), job.state?.waitUntil || 0) + 5 * 60_000;
+  const badgeKey = job.status === "done" ? "done" : job.status === "failed" ? (completed ? "partial" : "failed") : job.status === "uncertain" || interrupted ? "review" : job.status === "applying" ? "working" : "pending";
+  const badgeText = badgeKey === "done" ? "Completada" : badgeKey === "partial" ? "Parcial" : job.state?.stage === "blocked" ? "Frenada por la revisión" : badgeKey === "failed" ? "Con errores" : badgeKey === "review" ? "Revisar en Meta" : badgeKey === "working" ? "En ejecución" : expired ? "Venció sin aprobar" : job.state?.stage === "needs_review" ? "En revisión" : "Por aprobar en el chat";
+  const bucket = badgeKey === "done" ? "done" : badgeKey === "review" ? "review" : badgeKey === "failed" || badgeKey === "partial" ? "failed" : "progress";
+  return { completed, expected: job.payload?.targets?.length || items.length, current: job, badgeKey, badgeText, bucket, canResume: false };
+}
+const statusLevel: Record<string, string> = { ad: "Anuncio", adset: "Conjunto", campaign: "Campaña" };
+const statusResult: Record<string, { key: string; text: string }> = {
+  done: { key: "done", text: "Hecho" }, failed: { key: "failed", text: "Con error" }, uncertain: { key: "review", text: "Revisar" }, skipped: { key: "pending", text: "Sin tocar" }, pending: { key: "pending", text: "Pendiente" },
+};
+const reviewIcon: Record<string, string> = { ok: "🟢", warn: "🟡", stop: "🔴", info: "⚪" };
+function StatusChangeDetail({ job }: { job: any }) {
+  const items: any[] = job.state?.items || (job.payload?.targets || []).map((target: any) => ({ ...target, result: "pending" }));
+  return (
+    <section className="inspector-block">
+      <h3>{job.payload?.action === "on" ? "Encender" : "Apagar"} ({items.length})</h3>
+      <div className="inspector-ads">
+        {items.map((item) => (
+          <div className="inspector-ad" key={item.id}>
+            <div className="inspector-ad-body">
+              <div className="inspector-ad-top">
+                <strong>{item.name}</strong>
+                <StatusBadge badgeKey={statusResult[item.result]?.key || "pending"}>{statusResult[item.result]?.text || "Pendiente"}</StatusBadge>
+              </div>
+              <small className="inspector-id">{statusLevel[item.level]} · ID: {item.id}</small>
+              {item.error && <small>{item.error}</small>}
+            </div>
+          </div>
+        ))}
+      </div>
+      {Array.isArray(job.state?.review?.contents) && job.state.review.contents.map((ad: any, i: number) => (
+        <div className="inspector-ad" key={`review-${ad.id}`}>
+          <div className="inspector-ad-body">
+            <strong>Revisión: {ad.name}</strong>
+            {(job.state.review.checks[i] || []).map((check: any) => <small key={check.name}>{reviewIcon[check.level]} {check.name}: {check.note}</small>)}
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
 function runSummary(run: JobRun): RunSummary {
+  if (run.jobs[0]?.kind === "status-change") return statusChangeSummary(run.jobs[0]);
   const completed = run.jobs.filter((job) => job.status === "done").length;
   const current = run.jobs.find((job) => job.status !== "done") || run.jobs[run.jobs.length - 1];
   const expected = Number(run.plan?.payload.runTotal) || run.jobs.length;
@@ -122,13 +182,14 @@ function runSummary(run: JobRun): RunSummary {
     : badgeKey === "failed" ? "Con errores"
     : badgeKey === "review" ? "Revisar en Meta"
     : badgeKey === "working" ? "En ejecución"
+    : run.plan?.status === "pending_approval" ? "Por aprobar"
     : stageLabel[current?.state?.stage] || "Pendiente";
   const bucket: RunSummary["bucket"] =
     badgeKey === "done" ? "done"
     : badgeKey === "review" ? "review"
     : badgeKey === "failed" || badgeKey === "partial" ? "failed"
     : "progress";
-  const canResume = Boolean(run.plan && (completed < expected || run.jobs.some((job) => job.status !== "done")));
+  const canResume = Boolean(run.plan && run.plan.status === "done" && (completed < expected || run.jobs.some((job) => job.status !== "done")));
   return { completed, expected, current, badgeKey, badgeText, bucket, canResume };
 }
 const statusBadgeClass: Record<string, string> = {
@@ -287,8 +348,9 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     // Capture the initial clock outside render; the interval below owns subsequent updates.
     // eslint-disable-next-line react-hooks/purity -- wall-clock display must start at current time.
     [clock, setClock] = useState(Date.now());
+  const [mcpConfig, setMcpConfig] = useState<{ status: string; accounts: string[] }>({ status: "disabled", accounts: [] });
   const [configOpen, setConfigOpen] = useState(false),
-    [appId, setAppId] = useState("1638631194443006"),
+    [appId, setAppId] = useState(""),
     [appSecret, setAppSecret] = useState(""),
     [hasSecret, setHasSecret] = useState(false),
     [availableAccounts, setAvailableAccounts] = useState<Item[]>([]),
@@ -300,6 +362,10 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     [ads, setAds] = useState<Item[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null),
     [historyFilter, setHistoryFilter] = useState<"all" | "done" | "failed" | "review">("all");
+  const [instagramPageInput, setInstagramPageInput] = useState("");
+  const [instagramFeed, setInstagramFeed] = useState<(InstagramPostPage & { key: string }) | null>(null);
+  const [instagramPending, setInstagramPending] = useState(false);
+  const [instagramError, setInstagramError] = useState<{ key: string; message: string } | null>(null);
   const [account, setAccount] = useState(""),
     [campaign, setCampaign] = useState(""),
     [adset, setAdset] = useState(""),
@@ -417,13 +483,10 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     ? (() => {
         const s = runSummary(selectedRun);
         const plan = selectedRun.plan?.payload;
-        const accountName = accounts.find((a) => a.id === plan?.account)?.name;
+        const accountName = accounts.find((a) => a.id === (plan?.account || selectedRun.jobs[0]?.payload?.account))?.name;
         const metaAct = String(plan?.account || selectedRun.jobs[0]?.payload?.account || "").replace("act_", "");
-        const campaignJob = selectedRun.jobs.find((j) => j.state?.campaignId);
-        const campaignId = plan?.campaign || campaignJob?.state?.campaignId;
+        const { campaignId, adsetId } = runTarget(plan, selectedRun.jobs);
         const campaignName = plan?.campaignName || campaigns.find((c) => c.id === campaignId)?.name;
-        const adsetJob = selectedRun.jobs.find((j) => j.state?.adsetId);
-        const adsetId = plan?.adset || adsetJob?.state?.adsetId;
         const adsetName = plan?.adsetName || sets.find((set) => set.id === adsetId)?.name;
         const adJobs = selectedRun.jobs
           .filter((j) => j.kind !== "template" && j.kind !== "adset-copy")
@@ -515,6 +578,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     setNotice("");
     try {
       const config = await api("settings");
+      setMcpConfig(config.mcp);
       setAppId(config.appId);
       setHasSecret(config.hasAppSecret);
       setAppSecret("");
@@ -571,6 +635,13 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
     const timer = setInterval(() => setClock(Date.now()), 60000);
     return () => clearInterval(timer);
   }, []);
+  useEffect(() => {
+    if (!selectedRunId) return;
+    const timer = setInterval(() => {
+      void api("jobs").then(({ data }) => setJobs(data)).catch(() => {});
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [selectedRunId]);
   useEffect(() => {
     // Initial bootstrap deliberately synchronizes dependent form state.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -908,6 +979,57 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
   function removeRow(key: string) {
     setRows((prev) => prev.filter((r) => r.key !== key));
   }
+  const instagramPage = instagramPageInput.trim() || selectedSet?.promoted_object?.page_id || page;
+  const instagramFeedKey = `${account}:${instagramPage}`;
+  const currentInstagramFeed = instagramFeed?.key === instagramFeedKey ? instagramFeed : null;
+  function instagramDestination(row: Row, index: number) {
+    return placement === "ads"
+      ? sets.find((set) => set.id === targetAdsetForRow(row, index))?.destination_type
+      : selectedSet?.destination_type;
+  }
+  const canUseInstagramPost = (row: Row) => row.instagramPost?.account === account && row.instagramPost?.page === instagramPage;
+
+  async function findInstagramPost(row: Row) {
+    const key = instagramFeedKey;
+    setInstagramPending(true);
+    setInstagramError(null);
+    try {
+      const params = new URLSearchParams({ page: instagramPage, reference: row.instagramReference || "" });
+      const result: InstagramPostPage = await api(`instagram-posts?${params}`);
+      const post = result.posts[0];
+      if (!post) throw new Error("No se encontró la publicación.");
+      update(row.key, {
+        instagramPost: { post, page: instagramPage, instagram: result.instagram, account },
+        ...(row.nameAuto ? { name: post.caption?.trim().slice(0, 200) || `Instagram ${post.id}` } : {}),
+      });
+    } catch (error) {
+      setInstagramError({ key, message: error instanceof Error ? error.message : "No se encontró la publicación." });
+    } finally {
+      setInstagramPending(false);
+    }
+  }
+
+  async function loadInstagramPosts(after?: string) {
+    const key = instagramFeedKey;
+    const params = new URLSearchParams({ page: instagramPage, ...(after ? { after } : {}) });
+    setInstagramPending(true);
+    setInstagramError(null);
+    try {
+      const result: InstagramPostPage = await api(`instagram-posts?${params}`);
+      setInstagramFeed((previous) => ({
+        ...result,
+        key,
+        posts: after && previous?.key === key && previous.instagram === result.instagram
+          ? [...new Map([...previous.posts, ...result.posts].map((post) => [post.id, post])).values()]
+          : result.posts,
+      }));
+    } catch (error) {
+      setInstagramError({ key, message: error instanceof Error ? error.message : "No se pudieron cargar las publicaciones." });
+    } finally {
+      setInstagramPending(false);
+    }
+  }
+
   function chooseBaseAd(item: Item) {
     if (!item.creative?.id) return;
     setBaseAdId(item.id);
@@ -1239,6 +1361,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
         const plannedAds = rows.map((row, i) => {
           const copy = resolveCopy(row, common);
           const targetGroup = placementGroupForRow(row)?.key;
+          const post = row.source === "instagram-post" ? row.instagramPost : undefined;
           return {
             kind: "ad",
             runId,
@@ -1251,51 +1374,30 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
             name: row.name,
             source: row.source,
             creative: row.source === "existing" ? row.creative : undefined,
-            mediaType: row.mediaType,
-            drive: row.drive,
-            uploadKey: row.uploadKey,
-            page: page || undefined,
-            instagram,
-            ...copy,
-            model: modelInfo?.supported ? model : undefined,
+            ...(post ? {
+              page: post.page,
+              instagram: post.instagram,
+              instagramMedia: post.post.id,
+              instagramPermalink: post.post.permalink,
+              instagramCaption: post.post.caption,
+              cta: row.instagramCta || "LEARN_MORE",
+              link: row.instagramLink?.trim(),
+            } : {
+              mediaType: row.mediaType,
+              drive: row.drive,
+              uploadKey: row.uploadKey,
+              page: page || undefined,
+              instagram,
+              ...copy,
+              model: modelInfo?.supported ? model : undefined,
+            }),
           };
         });
-        await api("jobs", { method: "POST", body: JSON.stringify({ kind: "run-plan", runId, runName, runTotal, account, campaign, adset, placement, ...plannedStructureNames(placement, { campaignName: placementCampaignName, adsetName: placementAdsetName }), structureGroups, ads: plannedAds }) });
-        const targetSets = new Map<string, string>();
-        let targetCampaign = campaign;
-        for (let i = 0; i < structureGroups.length; i++) {
-          const group = structureGroups[i];
-          if (placement === "campaign" && i === 0) {
-            const structureJob = await api("jobs", { method: "POST", body: JSON.stringify({ kind: "template", runId, runName, runIndex: 1, runTotal, account, campaign, name: placementCampaignName, adsetIds: [adset], adsetName: group.name }) });
-            const structure = await runJob(structureJob);
-            targetCampaign = structure.state.campaignId;
-            const target = structure.state.copiedSets?.[0]?.id;
-            if (!targetCampaign || !target) throw new Error("Meta no devolvió la estructura de la campaña nueva.");
-            targetSets.set(group.key, target);
-          } else {
-            const structureJob = await api("jobs", { method: "POST", body: JSON.stringify({ kind: "adset-copy", runId, runName, runIndex: i + 1, runTotal, account, campaign: targetCampaign, adset, name: group.name }) });
-            const structure = await runJob(structureJob);
-            if (!structure.state.adsetId) throw new Error("Meta no devolvió uno de los conjuntos nuevos.");
-            targetSets.set(group.key, structure.state.adsetId);
-          }
-        }
-        const queued: any[] = [];
-        for (const planned of plannedAds) {
-          const payload = { ...planned, adset: placement === "ads" ? planned.adset : targetSets.get(planned.targetGroup) };
-          const job = await api("jobs", {
-            method: "POST",
-            body: JSON.stringify(payload),
-          });
-          queued.push({ ...job, payload });
-        }
-        await refreshJobs();
-        for (let i = 0; i < queued.length && !stop.current; i++) {
-          const job = queued[i];
-          const completed = await runJob(job);
-          if (completed.status !== "done") break;
-          setQueueProgress(Math.round(((i + 1) / rows.length) * 100));
-        }
-        setNotice(stop.current ? "Cola detenida. Podés retomar desde el historial." : "Revisá el historial para ver los anuncios creados y sus estados.");
+        const plan = { kind: "run-plan", runId, runName, runTotal, account, campaign, adset, placement, ...plannedStructureNames(placement, { campaignName: placementCampaignName, adsetName: placementAdsetName }), structureGroups, ads: plannedAds };
+        await api("runs", { method: "POST", body: JSON.stringify({ action: "start", plan }) });
+        setNotice("Carga iniciada. Seguí el resultado en Historial.");
+        setHistoryFilter("all");
+        setSelectedRunId(runId);
       }
       await refreshJobs();
     } catch (e: any) {
@@ -1359,60 +1461,12 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
       setBusy(false);
     }
   }
-  async function resumeRun(run: JobRun) {
-    const plan = run.plan?.payload;
-    if (!plan) return;
+  async function startSavedRun(run: JobRun, action: "approve" | "retry") {
     setBusy(true);
-    stop.current = false;
     setNotice("");
     try {
-      const operations = [...run.jobs];
-      const structureGroups = plan.placement === "ads" ? [] : plan.structureGroups?.length ? plan.structureGroups : [{ key: "legacy", name: plan.adsetName, rowKeys: plan.ads.map((ad: any) => ad.name) }];
-      const targetSets = new Map<string, string>();
-      let targetCampaign = plan.campaign;
-      if (plan.placement !== "ads") {
-        for (let i = 0; i < structureGroups.length; i++) {
-          const group = structureGroups[i];
-          const structureKind = plan.placement === "campaign" && i === 0 ? "template" : "adset-copy";
-          const structurePayload = structureKind === "template"
-            ? { kind: "template", runId: plan.runId, runName: plan.runName, runIndex: 1, runTotal: plan.runTotal, account: plan.account, campaign: plan.campaign, name: plan.campaignName, adsetIds: [plan.adset], adsetName: group.name }
-            : { kind: "adset-copy", runId: plan.runId, runName: plan.runName, runIndex: i + 1, runTotal: plan.runTotal, account: plan.account, campaign: targetCampaign, adset: plan.adset, name: group.name };
-          let structure = operations.find((job) => job.kind === structureKind && Number(job.payload.runIndex) === i + 1);
-          if (!structure) {
-            const created = await api("jobs", { method: "POST", body: JSON.stringify(structurePayload) });
-            structure = { ...created, kind: structureKind, payload: structurePayload };
-            operations.push(structure);
-          }
-          if (structure.status !== "done") {
-            if (structure.status === "failed" && !canResumeRejectedJob(structure)) throw new Error(structure.state?.error || "La estructura requiere revisión.");
-            const next = structure.status === "failed" ? await api("jobs", { method: "PATCH", body: JSON.stringify({ jobId: structure.id, retryPreparation: true }) }) : structure;
-            structure = { ...structure, ...(await runJob(next)) };
-          }
-          if (structureKind === "template") targetCampaign = structure.state.campaignId;
-          const target = structureKind === "template" ? structure.state.copiedSets?.[0]?.id : structure.state.adsetId;
-          if (!targetCampaign || !target) throw new Error("No se encontró la estructura de destino del run.");
-          targetSets.set(group.key, target);
-        }
-      }
-      const plannedAds = [...plan.ads].sort((a: any, b: any) => a.runIndex - b.runIndex);
-      for (let i = 0; i < plannedAds.length && !stop.current; i++) {
-        const payload = { ...plannedAds[i], adset: plan.placement === "ads" ? plannedAds[i].adset : targetSets.get(plannedAds[i].targetGroup || structureGroups[0]?.key) };
-        let job = operations.find((candidate) => candidate.kind === "ad" && candidate.payload.runIndex === payload.runIndex);
-        if (!job) {
-          const created = await api("jobs", { method: "POST", body: JSON.stringify(payload) });
-          job = { ...created, kind: "ad", payload };
-          operations.push(job);
-        }
-        if (job.status === "done") {
-          setQueueProgress(Math.round(((i + 1) / plannedAds.length) * 100));
-          continue;
-        }
-        if (job.status === "failed" && !canResumeRejectedJob(job)) throw new Error(job.state?.error || "Este anuncio requiere revisión.");
-        const next = job.status === "failed" ? await api("jobs", { method: "PATCH", body: JSON.stringify({ jobId: job.id, retryPreparation: true }) }) : job;
-        await runJob(next);
-        setQueueProgress(Math.round(((i + 1) / plannedAds.length) * 100));
-      }
-      setNotice(stop.current ? "Carga detenida. Podés retomarla nuevamente desde el historial." : "Carga retomada y completada.");
+      await api("runs", { method: "POST", body: JSON.stringify({ action, runId: run.id }) });
+      setNotice("Carga iniciada. Seguí el resultado en Historial.");
       await refreshJobs();
     } catch (e: any) {
       setNotice(e.message);
@@ -1455,13 +1509,16 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
   const budgetLifetime = build.cbo ? build.budgetType === "lifetime" : build.adBudgetType === "lifetime";
   const scheduleOk = !budgetLifetime || Boolean(build.endTime && (!build.startTime || new Date(build.endTime) > new Date(build.startTime)));
   const bidOk = build.bidStrategy === "LOWEST_COST_WITHOUT_CAP" || moneyMinor(build.bidAmount) > 0;
-  const valid = connected && !modelLoading && account && (mode === "campaign" ? Boolean(build.name.trim() && modelAdset && modelObjective && !structureError && groups.length > 0 && rows.length > 0 && rows.every((r) => r.name.trim()) && budgetOk && bidOk && scheduleOk) : mode === "template" ? Boolean(campaign && newName.trim() && templateSets.length > 0 && templateSets.length <= 20) : Boolean(campaign && adset && model && (placement !== "campaign" || placementCampaignName.trim()) && (placement === "ads" || ((newSetStructure !== "single" || placementAdsetName.trim()) && !placementStructureError && placementGroups.length)) && rows.length > 0 && rows.every((r, i) => r.name.trim() && targetAdsetForRow(r, i) && (r.source === "existing" ? r.creative : modelInfo?.supported && (r.source === "drive" ? r.drive : r.uploadKey) && page && (selectedSet?.destination_type !== "WEBSITE" || resolveCopy(r, common).link) && !r.uploadError))));
+  const valid = connected && !modelLoading && account && (mode === "campaign" ? Boolean(build.name.trim() && modelAdset && modelObjective && !structureError && groups.length > 0 && rows.length > 0 && rows.every((r) => r.name.trim()) && budgetOk && bidOk && scheduleOk) : mode === "template" ? Boolean(campaign && newName.trim() && templateSets.length > 0 && templateSets.length <= 20) : Boolean(campaign && adset && (model || rows.every((row) => row.source === "instagram-post")) && (placement !== "campaign" || placementCampaignName.trim()) && (placement === "ads" || ((newSetStructure !== "single" || placementAdsetName.trim()) && !placementStructureError && placementGroups.length)) && rows.length > 0 && rows.every((r, i) => r.name.trim() && targetAdsetForRow(r, i) && (r.source === "existing" ? r.creative : r.source === "instagram-post" ? canUseInstagramPost(r) && r.instagramLink?.trim() && supportsInstagramWebDestination(instagramDestination(r, i)) : modelInfo?.supported && (r.source === "drive" ? r.drive : r.uploadKey) && page && (selectedSet?.destination_type !== "WEBSITE" || resolveCopy(r, common).link) && !r.uploadError))));
   const selectFeature = (nextMode: "existing" | "template" | "campaign") => {
     if (busy) return;
     setMode(nextMode);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
-  const openHistory = () => document.getElementById("history")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const openHistory = () => {
+    void refreshJobs();
+    document.getElementById("history")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   return (
     <TooltipProvider>
     <SidebarProvider className="shell" style={{ "--sidebar-width": "15rem", "--sidebar-width-icon": "4rem" } as CSSProperties}>
@@ -2032,7 +2089,25 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                     </label>
                   </div>
                 </div>
-                {rows.some((r) => r.source !== "existing") && (
+                {mode === "existing" && rows.some((r) => r.source === "instagram-post") && (
+                  <div className="identity">
+                    <strong>Publicaciones de Instagram</strong>
+                    <label className="field">
+                      <span>ID de la Página de Facebook vinculada</span>
+                      <input value={instagramPageInput} placeholder={instagramPage || "Ej. 123456789"} onChange={(event) => setInstagramPageInput(event.target.value)} disabled={busy || instagramPending} inputMode="numeric" />
+                    </label>
+                    <button type="button" className="secondary-button" onClick={() => loadInstagramPosts()} disabled={busy || instagramPending || !account || !/^\d+$/.test(instagramPage || "")}>
+                      {instagramPending ? "Cargando publicaciones…" : "Cargar publicaciones"}
+                    </button>
+                    {currentInstagramFeed?.username && <p className="helper">@{currentInstagramFeed.username}</p>}
+                    {currentInstagramFeed && currentInstagramFeed.posts.length === 0 && <p className="helper" role="status">No se encontraron publicaciones.</p>}
+                    {currentInstagramFeed?.after && (
+                      <button type="button" className="text-button" onClick={() => loadInstagramPosts(currentInstagramFeed.after)} disabled={busy || instagramPending}>Cargar más</button>
+                    )}
+                    {instagramError?.key === instagramFeedKey && <p className="helper" role="alert">{instagramError.message}</p>}
+                  </div>
+                )}
+                {rows.some((r) => usesUploadedMedia(r.source)) && (
                   <div className="identity">
                     <strong>Configuración heredada del anuncio base</strong>
                     <p>
@@ -2119,9 +2194,26 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                             id: "existing",
                             name: "Creativo existente en Meta",
                           },
+                          ...(mode === "existing" ? [{ id: "instagram-post", name: "Usar publicación existente · Instagram" }] : []),
                         ]}
                       />
-                      {row.source !== "existing" ? (
+                      {row.source === "instagram-post" ? (
+                        <Picker
+                          label="Publicación de Instagram"
+                          value={canUseInstagramPost(row) ? row.instagramPost?.post.id || "" : ""}
+                          items={(currentInstagramFeed?.posts || []).map((post) => ({ id: post.id, name: post.caption?.slice(0, 100) || `${post.type === "VIDEO" ? "Video" : "Publicación"} · ${post.id}` }))}
+                          placeholder="Elegí una publicación"
+                          disabled={busy || !currentInstagramFeed?.posts.length}
+                          onChange={(mediaId) => {
+                            const post = currentInstagramFeed?.posts.find((item) => item.id === mediaId);
+                            if (!post || !currentInstagramFeed) return;
+                            update(row.key, {
+                              instagramPost: { post, page: instagramPage, instagram: currentInstagramFeed.instagram, account },
+                              ...(row.nameAuto ? { name: post.caption?.trim().slice(0, 200) || `Instagram ${post.id}` } : {}),
+                            });
+                          }}
+                        />
+                      ) : usesUploadedMedia(row.source) ? (
                         <Picker
                           label="Formato"
                           value={row.mediaType}
@@ -2145,6 +2237,29 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                         />
                       )}
                     </div>
+                    {row.source === "instagram-post" && (
+                      <div className="inherited-copy">
+                        {canUseInstagramPost(row) && row.instagramPost?.post.thumbnail && <NextImage unoptimized src={row.instagramPost.post.thumbnail} width={80} height={80} style={{ objectFit: "cover" }} alt="Vista previa de la publicación" />}
+                        <label className="field">
+                          <span>Enlace o ID de Instagram</span>
+                          <input value={row.instagramReference || ""} disabled={busy || instagramPending} onChange={(event) => update(row.key, { instagramReference: event.target.value, instagramPost: undefined })} />
+                        </label>
+                        <button type="button" className="secondary-button" disabled={busy || instagramPending || !row.instagramReference?.trim() || !/^\d+$/.test(instagramPage)} onClick={() => findInstagramPost(row)}>Buscar publicación</button>
+                        {canUseInstagramPost(row) && row.instagramPost && (
+                          <div>
+                            {row.instagramPost.post.permalink && <a href={row.instagramPost.post.permalink} target="_blank" rel="noreferrer">Abrir publicación original</a>}
+                            <p>ID {row.instagramPost.post.id}</p>
+                            <p>{row.instagramPost.post.caption}</p>
+                          </div>
+                        )}
+                        <Picker label="Botón" value={row.instagramCta || "LEARN_MORE"} items={INSTAGRAM_WEB_CTAS.map((id) => ({ id, name: id }))} disabled={busy} onChange={(instagramCta) => update(row.key, { instagramCta })} />
+                        <label className="field">
+                          <span>Destino web (HTTPS)</span>
+                          <input type="url" value={row.instagramLink || ""} disabled={busy} onChange={(event) => update(row.key, { instagramLink: event.target.value })} />
+                        </label>
+                        {!supportsInstagramWebDestination(instagramDestination(row, i)) && <p>Seleccioná un conjunto con destino web.</p>}
+                      </div>
+                    )}
                     {row.source === "drive" && (
                       <label className="field">
                         <span>
@@ -2175,13 +2290,13 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                         <input type="file" accept="image/jpeg,image/png,video/mp4,video/quicktime" disabled={busy} onChange={(e) => upload(row, e.target.files?.[0])} />
                       </label>
                     )}
-                    {row.uploadError && (
+                    {usesUploadedMedia(row.source) && row.uploadError && (
                       <Alert variant="destructive">
                         <AlertTriangle />
                         <AlertDescription>{row.uploadError} · Volvé a elegir el archivo para reintentar.</AlertDescription>
                       </Alert>
                     )}
-                    {row.source !== "existing" && (
+                    {usesUploadedMedia(row.source) && (
                       <label className="copy-toggle">
                         <Checkbox
                           checked={row.useCommon}
@@ -2197,7 +2312,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                         Usar texto común del lote
                       </label>
                     )}
-                    {row.source !== "existing" && row.useCommon && (
+                    {usesUploadedMedia(row.source) && row.useCommon && (
                       <div className="inherited-copy">
                         <p>{common.message || "Completá el texto común arriba."}</p>
                         <small>
@@ -2206,7 +2321,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                         <span>{common.link || "Falta el enlace de destino"}</span>
                       </div>
                     )}
-                    {row.source !== "existing" && !row.useCommon && (
+                    {usesUploadedMedia(row.source) && !row.useCommon && (
                       <>
                         <label className="field">
                           <span>Texto principal</span>
@@ -2285,17 +2400,17 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
               <div className="media-counts">
                 <div>
                   <AppIcon icon={ImageIcon} />
-                  <strong>{rows.filter((r) => r.source !== "existing" && r.mediaType === "image").length}</strong>
+                  <strong>{rows.filter((r) => usesUploadedMedia(r.source) && r.mediaType === "image").length}</strong>
                   <span>imágenes</span>
                 </div>
                 <div>
                   <AppIcon icon={Video} />
-                  <strong>{rows.filter((r) => r.source !== "existing" && r.mediaType === "video").length}</strong>
+                  <strong>{rows.filter((r) => usesUploadedMedia(r.source) && r.mediaType === "video").length}</strong>
                   <span>videos</span>
                 </div>
                 <div>
                   <AppIcon icon={Layers} />
-                  <strong>{rows.filter((r) => r.source === "existing").length}</strong>
+                  <strong>{rows.filter((r) => r.source === "existing" || r.source === "instagram-post").length}</strong>
                   <span>existentes</span>
                 </div>
               </div>
@@ -2406,7 +2521,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                           </TableCell>
                           <TableCell className="history-action" onClick={(e) => e.stopPropagation()}>
                             {s.canResume ? (
-                              <button className="text-button" disabled={busy} onClick={() => resumeRun(run)}><AppIcon icon={RotateCcw} size="secondary" />Reintentar</button>
+                              <button className="text-button" disabled={busy} onClick={() => startSavedRun(run, "retry")}><AppIcon icon={RotateCcw} size="secondary" />Reintentar</button>
                             ) : (
                               <button className="text-button" onClick={() => setSelectedRunId(run.id)}><AppIcon icon={Eye} size="secondary" />Ver detalle</button>
                             )}
@@ -2449,6 +2564,29 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                       </div>
                     </dl>
                   </section>
+                  {selectedRun.plan?.state?.runError && <p role="alert">{selectedRun.plan.state.runError}</p>}
+                  {selectedRun.plan?.status === "pending_approval" && (
+                    <section className="inspector-block">
+                      <h3>Plan para aprobar</h3>
+                      <p>Campaña {inspector.plan.campaignName || inspector.plan.campaign} · Conjunto {inspector.plan.adsetName || inspector.plan.adset}</p>
+                      {inspector.plan.ads.map((ad: { runIndex: number; name: string; source: string; adset: string; page?: string; instagram?: string; instagramPermalink?: string; instagramMedia?: string; instagramCaption?: string; creative?: string; drive?: string; message?: string; title?: string; description?: string; urlTags?: string; cta?: string; link?: string; whatsappMessage?: string; whatsappGreeting?: string }) => (
+                        <div key={ad.runIndex} className="review-ad">
+                          <strong>{ad.name}</strong>
+                          <p>Conjunto {inspector.plan.adsetName || ad.adset} · Página {ad.page || "—"} · Instagram {ad.instagram || "—"}</p>
+                          {ad.instagramMedia && <p>Publicación {ad.instagramMedia} {ad.instagramPermalink}</p>}
+                          {ad.creative && <p>Creativo {ad.creative}</p>}
+                          {ad.drive && <p>Archivo {ad.drive}</p>}
+                          {ad.source !== "existing" && <>
+                            <p>{ad.instagramCaption || ad.message}</p>
+                            <p>{ad.title} {ad.description}</p>
+                            <p>{ad.cta} · {ad.link} {ad.urlTags}</p>
+                            {ad.whatsappMessage && <p>Mensaje que manda el cliente: {ad.whatsappMessage}</p>}
+                            {ad.whatsappGreeting && <p>Saludo de WhatsApp: {ad.whatsappGreeting}</p>}
+                          </>}
+                        </div>
+                      ))}
+                    </section>
+                  )}
                   {(inspector.campaignId || inspector.adsetId) && (
                     <section className="inspector-block">
                       {inspector.campaignId && (
@@ -2474,7 +2612,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                       )}
                     </section>
                   )}
-                  <section className="inspector-block">
+                  {inspector.adJobs[0]?.kind === "status-change" ? <StatusChangeDetail job={inspector.adJobs[0]} /> : <section className="inspector-block">
                     <h3>Anuncios procesados ({inspector.adJobs.length})</h3>
                     <div className="inspector-ads">
                       {inspector.adJobs.map((j) => {
@@ -2492,6 +2630,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                                 <StatusBadge badgeKey={jobKey}>{jobText}</StatusBadge>
                               </div>
                               {refId && <small className="inspector-id">ID: {refId}</small>}
+                              {j.state?.instagramMedia && <small>Publicación de Instagram {j.state.instagramMedia} · {j.state.cta} · {j.state.link} · En pausa</small>}
                               {j.state?.error && (
                                 <div className="inspector-error">
                                   <Alert variant="destructive">
@@ -2515,11 +2654,16 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                         );
                       })}
                     </div>
-                  </section>
+                  </section>}
                 </div>
+                {selectedRun.plan?.status === "pending_approval" && (
+                  <div className="inspector-foot">
+                    <button className="primary" disabled={busy} onClick={() => startSavedRun(selectedRun, "approve")}>Aprobar y crear en pausa</button>
+                  </div>
+                )}
                 {inspector.s.canResume && (
                   <div className="inspector-foot">
-                    <button className="primary" disabled={busy} onClick={() => resumeRun(selectedRun)}>
+                    <button className="primary" disabled={busy} onClick={() => startSavedRun(selectedRun, "retry")}>
                       <AppIcon icon={RotateCcw} size="secondary" />
                       Reintentar operaciones pendientes
                     </button>
@@ -2602,7 +2746,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
               Desconectar y eliminar token
             </button>
           )}
-          <a className="text-button" href="https://developers.facebook.com/tools/explorer/1638631194443006/" target="_blank" rel="noreferrer">
+          <a className="text-button" href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noreferrer">
             Abrir Graph API Explorer
             <AppIcon icon={ExternalLink} size="secondary" />
           </a>
@@ -2622,6 +2766,12 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
             <DialogTitle>Configuración</DialogTitle>
             <DialogDescription>Configurá tu app de Meta y elegí las cuentas que usás en este espacio.</DialogDescription>
           </DialogHeader>
+          <section>
+            <h3>Conexión con tu agente (MCP)</h3>
+            <p>{mcpConfig.status === "configured" ? "Configurada" : mcpConfig.status === "no_accounts" ? "Sin cuentas habilitadas" : "Deshabilitada para este usuario"}</p>
+            {mcpConfig.accounts.length > 0 && <p>Cuentas habilitadas · {mcpConfig.accounts.join(", ")}</p>}
+            <p>Lo que arma tu agente se crea recién cuando lo aprobás.</p>
+          </section>
           <section>
             <h3>Token de Meta</h3>
             {connected && (
@@ -2878,7 +3028,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                   <strong>Estructura:</strong> {placement === "campaign" ? `Nueva campaña “${placementCampaignName}” › ${placementGroups.length} conjunto(s) nuevo(s)` : placement === "adset" ? `Campaña “${selectedCampaign?.name}” › ${placementGroups.length} conjunto(s) nuevo(s)` : `Campaña existente con distribución ${distribution === "single" ? "en un conjunto" : distribution === "round-robin" ? "automática" : "manual"}`}
                 </p>
                 <p><strong>Base:</strong> {selectedCampaign?.name} › {selectedSet?.name} › {baseAd?.name}</p>
-                <div className="plan-table-wrap">
+                <div className="plan-table-wrap shrink-0">
                   <table className="plan-table">
                     <thead><tr><th>#</th><th>Anuncio</th><th>Campaña</th><th>Conjunto</th><th>Origen</th></tr></thead>
                     <tbody>
@@ -2888,7 +3038,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                           <td>{r.name}</td>
                           <td>{placement === "campaign" ? placementCampaignName : selectedCampaign?.name}</td>
                           <td>{placement === "campaign" || placement === "adset" ? placementGroupForRow(r)?.name || "Sin asignar" : sets.find((s) => s.id === targetAdsetForRow(r, i))?.name || "Sin asignar"}</td>
-                          <td>{r.source === "existing" ? "Meta" : r.mediaType === "image" ? "Imagen" : "Video"}</td>
+                          <td>{r.source === "existing" ? "Meta" : r.source === "instagram-post" ? "Instagram" : r.mediaType === "image" ? "Imagen" : "Video"}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2898,9 +3048,17 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                   <div key={r.key} className="review-ad">
                     <p>
                       <AppIcon icon={CircleCheck} size="secondary" />
-                      <strong>{r.name}</strong> · {r.source === "existing" ? "creativo existente" : r.mediaType === "image" ? "imagen" : "video"}
+                      <strong>{r.name}</strong> · {r.source === "existing" ? "creativo existente" : r.source === "instagram-post" ? "publicación de Instagram" : r.mediaType === "image" ? "imagen" : "video"}
                     </p>
-                    {r.source !== "existing" && (
+                    {r.source === "instagram-post" && r.instagramPost && (
+                      <>
+                        <p>{r.instagramPost.post.caption}</p>
+                        <p>{r.instagramPost.post.permalink && <a href={r.instagramPost.post.permalink} target="_blank" rel="noreferrer">Publicación original</a>} · ID {r.instagramPost.post.id}</p>
+                        <p>Página {r.instagramPost.page} · Instagram {r.instagramPost.instagram}</p>
+                        <p>{r.instagramCta || "LEARN_MORE"} · {r.instagramLink} · En pausa</p>
+                      </>
+                    )}
+                    {usesUploadedMedia(r.source) && (
                       <>
                         <p>{resolveCopy(r, common).message || "Sin texto principal"}</p>
                         <small>

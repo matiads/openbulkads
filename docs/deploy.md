@@ -31,14 +31,14 @@ Esto hace, en orden:
 
 Si te da un error de permisos con Docker, agregá tu usuario al grupo docker (`sudo usermod -aG docker $USER`), cerrá sesión y volvé a entrar (o corré `newgrp docker`) y repetí el comando **sin sudo**. No corras el instalador con `sudo`: usaría la carpeta de root en vez de la tuya y se perderían las variables que le pasás.
 
-## Lo más importante: completá `/setup` ya
+## Terminá la instalación
 
-Cuando termina, el instalador te muestra una dirección parecida a `http://localhost:3000/setup`.
+Cuando termina, el instalador te muestra dos cosas:
 
-1. **Abrila ahora** en el navegador.
-2. **Creá tu administrador y terminá el asistente enseguida.**
+1. **Tu enlace personal**, parecido a `http://localhost:3000/setup#codigo=…`. Abrilo, creá tu administrador, pegá tu [token de Meta](meta-token.md) y elegí tus cuentas. No lo compartas: quien lo use primero se queda con la instalación. Sin ese código nadie puede crear el administrador. Si lo perdiste, es el valor de `SETUP_CODE` en `~/openbulkads/.env`.
+2. **El comando para conectar tu agente de IA.** Pegalo en la terminal o pasáselo al agente. Más opciones en la [guía para agentes](mcp.md#conectar-tu-agente).
 
-Hasta que exista el primer administrador, `/setup` está abierto para cualquiera que pueda llegar a esa dirección. Por eso, por defecto, OpenBulkAds solo escucha en tu propia máquina (`127.0.0.1`). No lo dejes a medias.
+Los archivos que quieras que suba el agente van en `~/openbulkads/files`.
 
 ## Entrar desde otros dispositivos
 
@@ -60,7 +60,7 @@ Por defecto solo podés entrar desde la misma máquina donde lo instalaste. Si l
    - `OPENBULKADS_BIND` es la IP de Tailscale del servidor: así solo se publica en tu red privada.
    - `OPENBULKADS_URL` es **exactamente** la dirección que vas a escribir en el navegador.
 
-4. Entrá a `http://mi-server.tu-red.ts.net:3000/setup` desde cualquier dispositivo de tu Tailscale.
+4. Abrí el enlace que te muestra el instalador desde cualquier dispositivo de tu Tailscale.
 
 > **Importante:** el inicio de sesión solo funciona si entrás por la misma dirección que pusiste en `OPENBULKADS_URL`. Si entrás por otra (por ejemplo por la IP en vez del nombre), te va a rechazar. Usar `http://` es normal en una red privada como Tailscale o en `localhost`: el tráfico ya va cifrado por la red privada.
 
@@ -83,6 +83,8 @@ Una máquina, una instalación: el proyecto de Docker se llama siempre `openbulk
 | `OPENBULKADS_BIND` | Dirección donde escucha | `127.0.0.1` (solo esta máquina) |
 | `OPENBULKADS_URL` | Dirección que escribís en el navegador | `http://localhost:<puerto>` |
 | `OPENBULKADS_VERSION` | Versión de la imagen (por ejemplo `1.2.3`) | `latest` |
+| `OPENBULKADS_AGENT` | `0` apaga la conexión para agentes; `1` la vuelve a encender | encendida |
+| `OPENBULKADS_CHAT_APPROVAL` | `1` crea la clave para [aprobar desde el chat](mcp.md#aprobar-desde-el-chat) | no se crea |
 
 El límite de 250 MB por archivo viene fijo en la imagen publicada. Si necesitás otro límite (`NEXT_PUBLIC_MEDIA_LIMIT_MB`), tenés que construir la imagen vos mismo desde el código (ver [deploy/README.md](../deploy/README.md)).
 
@@ -93,12 +95,11 @@ Corrélos dentro de la carpeta de instalación (`cd ~/openbulkads`):
 ```bash
 docker compose logs -f                          # ver qué está pasando (Ctrl+C para salir)
 docker compose ps                               # ver si está andando
-docker compose pull && docker compose up -d     # actualizar a la última versión
 docker compose down                             # detener (no borra tus datos)
 docker compose up -d                            # volver a iniciar
 ```
 
-Volver a correr el comando de instalación también sirve para actualizar: **conserva tu `.env`** y no cambia tus claves.
+**Para actualizar, volvé a correr el comando de instalación.** Conserva tu `.env`, no cambia tus claves y suma lo que traiga la versión nueva. Si venís de la 0.2.0 o anterior, agrega la conexión para agentes; si no la querés, pasale `OPENBULKADS_AGENT=0`.
 
 ## Backup
 
@@ -137,7 +138,7 @@ docker run --rm -v openbulkads-quickstart_media:/media:ro -v "$PWD":/backup post
 ```bash
 cd ~/openbulkads
 docker compose down -v     # detiene y BORRA la base de datos y los archivos subidos
-cd .. && rm -r ~/openbulkads   # borra la carpeta con tu .env
+cd .. && rm -r ~/openbulkads   # borra la carpeta con tu .env y lo que haya en files
 ```
 
 Esto es irreversible. Si querés conservar algo, hacé el backup antes. Con `docker compose down` (sin `-v`) solo se detiene y tus datos quedan guardados.

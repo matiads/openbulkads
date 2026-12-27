@@ -27,6 +27,9 @@ export const SECRET_FILE_ENV = Object.freeze([
   "MIGRATION_DATABASE_URL",
   "BETTER_AUTH_SECRET",
   "TOKEN_ENCRYPTION_KEY",
+  // Optional: the agent channel stays off without them.
+  "MCP_TOKEN",
+  "MCP_APPROVER_TOKEN",
 ]);
 // The unprivileged account baked into the runtime image.
 export const RUNTIME_UID = 1000;

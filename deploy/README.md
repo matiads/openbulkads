@@ -272,3 +272,11 @@ snapshot before starting the older image.
 - Schedule the daily `npm run media:cleanup` described in
   [docs/architecture/self-hosted.md](../docs/architecture/self-hosted.md).
 - Create the first administrator through the Web Setup Wizard (`/setup`) upon opening the web app for the first time, or headlessly via `npm run admin:create`.
+  Set `SETUP_CODE` in `.env` first so only someone with that code can create it.
+
+## Agent channel (MCP)
+
+Set `MCP_TOKEN` (32+ characters, `openssl rand -hex 32`) in a root-only `.env` next to
+`compose.prod.yaml` and restart the app. Agents on the VPN connect to
+`https://<APP_DOMAIN>/api/mcp`. See [docs/mcp.md](../docs/mcp.md) for every option and
+[SECURITY.md](../SECURITY.md#agentes-de-ia) for the limits of each key.

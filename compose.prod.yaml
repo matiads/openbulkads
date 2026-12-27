@@ -64,6 +64,13 @@ services:
       MEDIA_ROOT: /var/lib/openbulkads/media
       NEXT_PUBLIC_MEDIA_LIMIT_MB: "${NEXT_PUBLIC_MEDIA_LIMIT_MB:-250}"
       BETTER_AUTH_URL: "https://${APP_DOMAIN:-openbulkads.internal}"
+      # Optional: first-administrator code and agent channel (docs/mcp.md).
+      SETUP_CODE: ${SETUP_CODE:-}
+      MCP_TOKEN: ${MCP_TOKEN:-}
+      MCP_APPROVER_TOKEN: ${MCP_APPROVER_TOKEN:-}
+      MCP_OWNER_EMAIL: ${MCP_OWNER_EMAIL:-}
+      MCP_ALLOWED_ACCOUNTS: ${MCP_ALLOWED_ACCOUNTS:-}
+      MCP_STATUS_CHANGES: ${MCP_STATUS_CHANGES:-}
     volumes:
       - type: bind
         source: ${MEDIA_HOST_DIR:?MEDIA_HOST_DIR must be an absolute host directory owned by uid/gid 1000}
