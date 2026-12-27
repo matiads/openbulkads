@@ -142,7 +142,7 @@ export const runTools: McpTool<McpContext>[] = [
           items: {
             type: "object",
             properties: {
-              name: { type: "string" }, type: { type: "string", enum: ["image", "video"] }, drive: { type: "string", description: "Link de archivo de Drive (list_drive_folder)" },
+              name: { type: "string", description: "Nombre exacto del archivo, sin la extensión, salvo que el titular pida otro" }, type: { type: "string", enum: ["image", "video"] }, drive: { type: "string", description: "Link de archivo de Drive (list_drive_folder)" },
               file: { type: "string", description: "Ruta completa en el servidor del JPG, PNG, MP4 o MOV que pasó el titular, sin renombrarlo ni convertirlo. El tipo se detecta solo" },
               instagramPost: { type: "string", description: "ID del medio o enlace de Instagram /p/ o /reel/" },
               creative: { type: "string", description: "ID de un creativo existente, en lugar de drive" }, adset: { type: "string", description: "Sólo placement ads: conjunto de este anuncio" },
