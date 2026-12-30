@@ -169,3 +169,38 @@ test('an own WhatsApp message is checked before creating and confirmed on the cr
   saved = spec(welcome.replace('Quiero A', 'Quiero B'));
   assert.equal((await verify()).status, 'done');
 });
+
+test('a model with several destinations keeps them in the new creative and Meta has to confirm them', async () => {
+  const feed = { optimization_type: 'DOF_MESSAGING_DESTINATION', call_to_actions: [
+    { type: 'MESSAGE_PAGE', value: { app_destination: 'MESSENGER', link: 'https://example.com/' } },
+    { type: 'WHATSAPP_MESSAGE', value: { app_destination: 'WHATSAPP', link: 'https://example.com/wa' } }] };
+  const base = { id: '9', account_id: 'act_1', asset_feed_spec: feed, object_story_spec: { page_id: '3', link_data: { image_hash: 'h', link: 'https://example.com/', message: 'Hola', name: 'Plan', call_to_action: { type: 'MESSAGE_PAGE', value: { app_destination: 'MESSENGER', link: 'https://example.com/' } } } } };
+  const input = { ...ad('MESSAGE_PAGE'), link: 'https://example.com/', source: 'upload', mediaType: 'image', creative: undefined, uploadKey: 'alice/1' };
+  const run = async (confirmed: unknown) => {
+    setup();
+    const posts: [string, Record<string, unknown>][] = [];
+    const reads = (destination: string) => async (path: string, params: Record<string, unknown> = {}, method?: string) => {
+      if (method === 'POST') { posts.push([path, params]); return { id: path === 'act_1/adcreatives' ? '6' : '7' }; }
+      if (path === '2') return { ...adset, destination_type: destination };
+      if (path === '9') return base;
+      if (path === '6') return { asset_feed_spec: confirmed };
+      if (path === '7') return { status: 'PAUSED' };
+      return {};
+    };
+    fakes.prepFakes.meta = reads('WHATSAPP');
+    await assert.rejects(mod.prepareJob('alice', { ...input, cta: 'WHATSAPP_MESSAGE' }));
+    fakes.prepFakes.meta = reads('MESSAGING_MESSENGER_WHATSAPP');
+    await assert.rejects(mod.prepareJob('alice', { ...input, link: 'https://otro.example/' }), /se heredan del anuncio base/);
+    const prepared = await mod.prepareJob('alice', input);
+    const job = { id: 'b'.repeat(64), kind: 'ad', status: 'ready', payload: JSON.stringify(prepared.payload), state: JSON.stringify({ ...prepared.state, stage: 'creative', imageHash: 'new' }) };
+    Object.assign(fakes.prepFakes.jobs, { get: async () => job, claim: async () => ({ kind: 'claimed', job }), update: async (_id: string, _user: string, changes: object) => { Object.assign(job, changes); return true; } });
+    for (let stage = 0; stage < 3; stage++) await runner.advanceJob('alice', job.id).catch(() => {});
+    assert.deepEqual(posts.find(([path]) => path === 'act_1/adcreatives')?.[1].asset_feed_spec, feed);
+    assert.equal(posts.find(([path]) => path === 'act_1/ads')?.[1].status, 'PAUSED');
+    return job;
+  };
+  assert.equal((await run(feed)).status, 'done');
+  const lost = await run({ ...feed, call_to_actions: feed.call_to_actions.slice(0, 1) });
+  assert.notEqual(lost.status, 'done');
+  assert.match(lost.state, /no confirmó sus destinos/);
+});

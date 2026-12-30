@@ -5,7 +5,8 @@ export { runAndRecord } from "../run-executor";
 import { instagramIdentity, resolveInstagramMedia } from "../instagram-post";
 import { z } from "zod";
 import { account, driveUrl } from "../meta-core";
-import { campaignKind, campaignKindLabel, describeModel, isMetaCta } from "../model";
+import { campaignKind, campaignKindLabel, describeModel, feedDestinations, isMetaCta } from "../model";
+import { leadFormId, leadFormSummary, type LeadSetup } from "../lead-form";
 import { runTarget } from "../run-target";
 import { MODEL_AD_FIELDS, parseArgs } from "./tools-read";
 import { MAX_CUSTOMER_MESSAGE, MAX_GREETING, readWhatsappMessage } from "../whatsapp-message";
@@ -72,7 +73,7 @@ const planSchema = z.object({
   audiences: selection.optional(),
   version: z.literal(3), account: z.string().regex(/^act_\d+$/), modelAd: metaId, placement: z.enum(PLACEMENTS), runName: name, campaignName: name.optional(), adsetName: name.optional(),
   modelCampaign: metaId, modelAdset: metaId, targetAdset: metaId, modelCreative: metaId, page: metaId, instagram: metaId.or(z.literal("")),
-  labels: z.object({ kind: z.string(), campaign: z.string(), modelAdset: z.string(), modelAd: z.string(), adsets: z.record(z.string(), z.string()), whatsapp: z.record(z.string(), z.string()).optional(), whatsappModel: z.object({ greeting: z.string(), customerMessages: z.array(z.string()) }).strict().optional(), budget: z.string().optional() }).strict(),
+  labels: z.object({ kind: z.string(), campaign: z.string(), modelAdset: z.string(), modelAd: z.string(), adsets: z.record(z.string(), z.string()), whatsapp: z.record(z.string(), z.string()).optional(), whatsappModel: z.object({ greeting: z.string(), customerMessages: z.array(z.string()) }).strict().optional(), leadForm: z.object({ id: z.string(), name: z.string().optional(), status: z.string().optional() }).strict().optional(), destinations: z.array(z.string()).optional(), whatsappExtension: z.boolean().optional(), budget: z.string().optional() }).strict(),
   ads: z.array(planAd).min(1).max(20), createdAt: z.string().datetime(), expiresAt: z.string().datetime(),
 }).strict().superRefine(checkNames);
 type Plan = z.infer<typeof planSchema>;
@@ -199,7 +200,12 @@ export const runTools: McpTool<McpContext>[] = [
         kind: campaignKindLabel(kind), campaign: v.campaign.name, modelAdset: v.adset.name, modelAd: v.name, adsets: { [v.adset.id]: v.adset.name },
         ...(input.placement === "campaign" ? { budget: budget.dailyBudget ? `${budget.dailyBudget} por día` : budget.lifetimeBudget ? `${budget.lifetimeBudget} en total` : "el de cada conjunto" } : {}),
       };
-      const whatsappModel = kind === "WHATSAPP" ? readWhatsappMessage(model.story) : undefined;
+      const destinations = feedDestinations(model.feed);
+      if (destinations.length) labels.destinations = destinations;
+      if (model.feed?.message_extensions) labels.whatsappExtension = true;
+      const formId = kind === "LEAD_FORM" ? leadFormId(model) : "";
+      if (formId) labels.leadForm = { id: formId };
+      const whatsappModel = kind === "WHATSAPP" || model.feed ? readWhatsappMessage(model.story) : undefined;
       if (whatsappModel) labels.whatsappModel = whatsappModel;
       const whatsapp: Record<string, string> = {};
       const phone = v.adset?.promoted_object?.whatsapp_phone_number;
@@ -257,7 +263,11 @@ export const runTools: McpTool<McpContext>[] = [
         // The same checks a UI load runs (destination, CTA, WhatsApp number, IG identity, lead form, Drive link), job by job, without storing anything.
         const payload = runPlanPayload(plan, "00000000-0000-4000-8000-000000000000");
         await prepareJob({ ...payload, ads: payload.ads });
-        for (const ad of payload.ads) await prepareJob(ad);
+        for (const ad of payload.ads) {
+          const { state } = await prepareJob(ad);
+          const setup = (state as { leadSetup?: LeadSetup } | undefined)?.leadSetup;
+          if (formId && setup?.formId === formId) labels.leadForm = leadFormSummary(setup);
+        }
         const planId = signPlan(planSecret, session.user, plan);
         // From here a pending load may own the files, even if the answer is lost: never remove them.
         stored.length = 0;

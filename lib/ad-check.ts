@@ -1,4 +1,4 @@
-import { campaignKind, whatsappPhoneFromCreative } from "./model";
+import { campaignKind, companionFeed, whatsappPhoneFromCreative } from "./model";
 import { leadFormId, validateLeadSetup } from "./lead-form";
 import { readWhatsappMessage, type WhatsappMessage } from "./whatsapp-message";
 import { MetaError } from "./meta-core";
@@ -56,7 +56,7 @@ export function readContent(ad: any): AdContent {
   const value = data.call_to_action?.value || {};
   const links = uniq([data.link, value.link, ...cards.flatMap((card) => [card.link, card.call_to_action?.value?.link]), ...list(feed.link_urls).map((l) => l.website_url), c.link_url, c.object_store_url, c.template_url]);
   const catalog = Boolean(c.product_set_id || c.object_story_spec?.template_data);
-  const format = catalog ? "catálogo" : cards.length ? `carrusel de ${cards.length} tarjetas` : c.asset_feed_spec ? "varias versiones"
+  const format = catalog ? "catálogo" : cards.length ? `carrusel de ${cards.length} tarjetas` : c.asset_feed_spec && !companionFeed(c.asset_feed_spec) ? "varias versiones"
     : data.video_id || c.video_id ? "video" : !Object.keys(data).length && (c.object_story_id || c.source_instagram_media_id) ? "publicación existente" : "imagen";
   const rawWelcome = [data.page_welcome_message, c.page_welcome_message, feed.additional_data?.page_welcome_message].filter(Boolean);
   const welcome = rawWelcome.map((raw) => readWhatsappMessage({ link_data: { page_welcome_message: raw } }));

@@ -29,7 +29,7 @@ Para pruebas con una app en modo desarrollo, usá un usuario con un rol habilita
 5. Generá el token, iniciá sesión con el usuario que administra tus anuncios y aceptá los permisos solicitados. Si Meta te permite elegir activos, incluí los que vas a usar.
 6. Copiá el token sin espacios ni saltos de línea. Tratá ese valor como una contraseña.
 
-Estos son los permisos base para el flujo publicitario documentado por OpenBulkAds. Algunas operaciones sobre Páginas, Instagram o formularios pueden requerir permisos o habilitaciones adicionales según el activo y la configuración de Meta. No agregues permisos indiscriminadamente: revisá el error concreto y los requisitos de esa operación.
+Estos son los permisos base para el flujo publicitario documentado por OpenBulkAds. Algunas operaciones sobre Páginas, Instagram o formularios pueden requerir permisos o habilitaciones adicionales según el activo y la configuración de Meta. Para listar los formularios de una Página, la persona conectada tiene que poder anunciar en ella y el token necesita `pages_show_list`, `pages_read_engagement` y `pages_manage_ads`. No agregues permisos indiscriminadamente: revisá el error concreto y los requisitos de esa operación.
 
 ## 3. Conectalo en OpenBulkAds
 

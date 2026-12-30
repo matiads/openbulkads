@@ -246,6 +246,10 @@ export async function prepareJob(user: string, input: any, reader?: MetaReader) 
       if (expectedKind === "WHATSAPP" && model.copy.cta !== "WHATSAPP_MESSAGE") throw new Error("El anuncio base no contiene una plantilla válida de WhatsApp.");
       if (expectedKind === "INSTAGRAM_DIRECT" && model.copy.cta !== "INSTAGRAM_MESSAGE") throw new Error("El anuncio base no contiene una plantilla válida de Instagram DM.");
       if (expectedKind === "MESSENGER" && !["MESSAGE_PAGE", "SEND_MESSAGE"].includes(model.copy.cta)) throw new Error("El anuncio base no contiene una plantilla válida de Facebook Messages.");
+      if (model.feed?.call_to_actions) {
+        if (expectedKind !== "MESSAGING_MULTI") throw new Error("El anuncio base abre varios canales de mensajes y el conjunto no. Elegí un conjunto con los mismos destinos.");
+        if (p.cta !== model.copy.cta || (p.link && p.link !== model.copy.link)) throw new Error("Este anuncio abre varios canales de mensajes: el botón y el destino se heredan del anuncio base.");
+      }
       if (hasWhatsappOverride(p)) {
         if (expectedKind !== "WHATSAPP") throw new Error("El mensaje de WhatsApp propio sólo vale para anuncios de WhatsApp.");
         const story = model.story;

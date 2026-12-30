@@ -2,7 +2,8 @@ import { readWhatsappMessage } from "../whatsapp-message";
 import { requireMcpAccount } from "./scope";
 import { z } from "zod";
 import { account, allPages } from "../meta-core";
-import { CREATIVE_FIELDS, campaignKind, describeModel } from "../model";
+import { CREATIVE_FIELDS, campaignKind, describeModel, feedDestinations } from "../model";
+import { inspectLeadSetup, leadFormId, leadFormSummary } from "../lead-form";
 import { filterAccounts } from "../account-selection";
 import type { McpTool } from "./protocol";
 import type { McpContext } from "./context";
@@ -97,7 +98,7 @@ export const readTools: McpTool<McpContext>[] = [
   },
   {
     name: "get_ad",
-    description: "Describe un anuncio modelo: su campaña, su conjunto (optimización y conversión), la identidad (Página e Instagram), el copy y, si es de WhatsApp, su saludo y el mensaje que manda el cliente. Es la base para plan_campaign.",
+    description: "Describe un anuncio modelo: su campaña, su conjunto (optimización y conversión), la identidad (Página e Instagram), el copy y, si corresponde, el saludo y el mensaje que manda el cliente, los canales de mensajes o el formulario instantáneo (nombre, ID y estado). Es la base para plan_campaign.",
     inputSchema: { type: "object", properties: { ad: { type: "string", description: "ID del anuncio" } }, required: ["ad"], additionalProperties: false },
     async run(args, ctx) {
       const input = parseArgs(z.object({ ad: metaId }), args);
@@ -111,12 +112,17 @@ export const readTools: McpTool<McpContext>[] = [
       });
       const model = describeModel(v.creative || {});
       const whatsapp = readWhatsappMessage(model.story);
+      const kind = campaignKind(v.adset?.destination_type || "", model);
+      const formId = kind === "LEAD_FORM" ? leadFormId(v.creative) : "";
+      // The same reads plan_campaign makes, so asking here first does not add calls.
+      const leadForm = formId && model.page ? leadFormSummary(await inspectLeadSetup(call, model.page, formId)) : undefined;
+      const destinations = feedDestinations(model.feed);
       return {
         ad: { id: v.id, name: v.name, status: v.status },
         account: account(v.account_id),
         campaign: { id: v.campaign?.id, name: v.campaign?.name, objective: v.campaign?.objective, status: v.campaign?.status, ...budgets(v.campaign || {}) },
         adset: { id: v.adset?.id, name: v.adset?.name, status: v.adset?.status, optimizationGoal: v.adset?.optimization_goal, destinationType: v.adset?.destination_type, promotedObject: v.adset?.promoted_object, ...budgets(v.adset || {}) },
-        model: { creativeId: model.creativeId, supported: model.supported, reason: model.reason, kind: campaignKind(v.adset?.destination_type || "", model), page: model.page, instagram: model.instagram, copy: model.copy, ...(whatsapp ? { whatsapp } : {}) },
+        model: { creativeId: model.creativeId, supported: model.supported, reason: model.reason, kind, page: model.page, instagram: model.instagram, copy: model.copy, ...(whatsapp ? { whatsapp } : {}), ...(leadForm ? { leadForm } : {}), ...(destinations.length ? { destinations } : {}), ...(model.feed?.message_extensions ? { whatsappExtension: true } : {}) },
       };
     },
   },
