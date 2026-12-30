@@ -1,5 +1,6 @@
 import { targetingForCopy, verifySelection } from "./audience-targeting";
 import { hasWhatsappOverride, keepsWhatsappMessage } from "@/lib/whatsapp-message";
+import { keepsFeed } from "@/lib/model";
 import { recoverySource } from "@/lib/recovery-source";
 import { repositories } from "@/lib/repositories";
 import { canResumeRejectedJob } from "@/lib/media-retry";
@@ -240,6 +241,7 @@ export async function advanceJob(user: string, jobId: unknown, retryPreparation?
             } : {
               name: p.name,
               object_story_spec: newStory(p, s),
+              ...(s.model?.feed ? { asset_feed_spec: s.model.feed } : {}),
               ...(p.urlTags ? { url_tags: p.urlTags } : {}),
             },
             "POST",
@@ -287,9 +289,11 @@ export async function advanceJob(user: string, jobId: unknown, retryPreparation?
           s.cta = p.cta;
           s.link = p.link;
         }
-        if (hasWhatsappOverride(p)) {
-          const creative = await call(s.creativeId, { fields: "object_story_spec" });
-          if (!keepsWhatsappMessage(creative.object_story_spec, p)) throw new Error("El anuncio quedó creado en pausa, pero Meta no confirmó su mensaje de WhatsApp. Revisalo en Ads Manager antes de encenderlo.");
+        const feed = p.source === "existing" || p.source === "instagram-post" ? undefined : s.model?.feed;
+        if (feed || hasWhatsappOverride(p)) {
+          const creative = await call(s.creativeId, { fields: "object_story_spec,asset_feed_spec" });
+          if (feed && !keepsFeed(creative.asset_feed_spec, feed)) throw new Error("El anuncio quedó creado en pausa, pero Meta no confirmó sus destinos de mensajes. Revisalo en Ads Manager antes de encenderlo.");
+          if (hasWhatsappOverride(p) && !keepsWhatsappMessage(creative.object_story_spec, p)) throw new Error("El anuncio quedó creado en pausa, pero Meta no confirmó su mensaje de WhatsApp. Revisalo en Ads Manager antes de encenderlo.");
         }
         s.metaStatus = v.status;
         s.effectiveStatus = v.effective_status;

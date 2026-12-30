@@ -98,14 +98,44 @@ export function campaignKindLabel(kind: string) {
   );
 }
 
+const DESTINATIONS: Record<string, string> = { MESSENGER: "Messenger", WHATSAPP: "WhatsApp", INSTAGRAM_DIRECT: "Instagram Direct" };
+
+// Meta also uses asset_feed_spec for things that are not a dynamic ad: several messaging destinations
+// or the WhatsApp add-on of a website ad. Those keep their single file in the story, so it can be
+// replaced. Anything else in there (images, texts, rules, unknown fields) is not a simple ad.
+export function companionFeed(spec: any): any {
+  if (!spec || typeof spec !== "object") return undefined;
+  const known = ["optimization_type", "call_to_actions", "additional_data", "message_extensions"];
+  if (Object.keys(spec).some((key) => !known.includes(key))) return undefined;
+  // Meta adds these two on its own; anything else would be lost in the copy.
+  if (Object.keys(spec.additional_data || {}).some((key) => !["is_click_to_message", "multi_share_end_card"].includes(key))) return undefined;
+  const feed: any = {}, actions = spec.call_to_actions, extensions = spec.message_extensions;
+  if (spec.optimization_type || actions) {
+    if (spec.optimization_type !== "DOF_MESSAGING_DESTINATION" || !Array.isArray(actions) || !actions.length || actions.some((a: any) => !DESTINATIONS[a?.value?.app_destination])) return undefined;
+    Object.assign(feed, { optimization_type: spec.optimization_type, call_to_actions: actions });
+  }
+  if (extensions) {
+    if (!Array.isArray(extensions) || !extensions.length || extensions.some((e: any) => e?.type !== "whatsapp")) return undefined;
+    feed.message_extensions = extensions;
+  }
+  return Object.keys(feed).length ? structuredClone(feed) : undefined;
+}
+export const feedDestinations = (feed: any): string[] => (feed?.call_to_actions || []).map((a: any) => DESTINATIONS[a?.value?.app_destination]).filter(Boolean);
+// True when the creative Meta returned still has every destination and add-on of the model.
+export function keepsFeed(saved: any, feed: any): boolean {
+  const summary = (value: any) => JSON.stringify([feedDestinations(value).sort(), (value?.message_extensions || []).map((e: any) => e?.type).sort()]);
+  return summary(saved) === summary(feed);
+}
+
 export function describeModel(c: any) {
   const story = c.object_story_spec || {},
     data = dataBlock(story) || {};
   const cta =
     data.call_to_action?.type || c.call_to_action_type || "LEARN_MORE";
+  const feed = companionFeed(c.asset_feed_spec);
   const supported = Boolean(
     dataBlock(story) &&
-      !c.asset_feed_spec &&
+      (!c.asset_feed_spec || feed) &&
       !data.child_attachments &&
       !data.collection_thumbnails,
   );
@@ -115,7 +145,7 @@ export function describeModel(c: any) {
     supported,
     reason: supported
       ? ""
-      : c.asset_feed_spec || data.child_attachments
+      : (c.asset_feed_spec && !feed) || data.child_attachments
         ? "Este anuncio usa un formato dinámico o carrusel que todavía no permite reemplazar el archivo."
         : "Meta no devolvió una estructura reutilizable para este anuncio.",
     page:
@@ -134,6 +164,7 @@ export function describeModel(c: any) {
       cta,
     },
     story: supported ? story : undefined,
+    ...(supported && feed ? { feed } : {}),
   };
   result.whatsappPhone = whatsappPhoneFromCreative(result);
   result.kind = campaignKind("", result);

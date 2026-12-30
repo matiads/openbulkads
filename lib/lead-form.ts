@@ -15,6 +15,7 @@ export type LeadSetup = {
   formId?: string;
   formName?: string;
   formPageId?: string;
+  formStatus?: string;
 };
 
 export async function inspectLeadSetup(
@@ -40,6 +41,7 @@ export async function inspectLeadSetup(
     try {
       const form = await call(formId, { fields: "id,name,page_id,status" });
       setup.formName = form.name;
+      if (form.status) setup.formStatus = String(form.status);
       setup.formPageId = String(form.page_id || form.page?.id || "");
     } catch {
       // The creative itself remains the source of truth if form details are unavailable.
@@ -47,6 +49,9 @@ export async function inspectLeadSetup(
   }
   return setup;
 }
+
+// What an agent or the owner needs to recognize the form.
+export const leadFormSummary = (setup: LeadSetup) => ({ id: setup.formId || "", ...(setup.formName ? { name: setup.formName } : {}), ...(setup.formStatus ? { status: setup.formStatus } : {}) });
 
 export function validateLeadSetup(setup: LeadSetup) {
   const page = `${setup.pageName ? `“${setup.pageName}” ` : ""}(ID ${setup.pageId})`;
