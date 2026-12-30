@@ -91,6 +91,18 @@ export async function executeRun(user: string, runId: string, injected?: RunDeps
   };
   const plan = planJob.payload;
   const result: RunResult = { runId, name: plan.runName || plan.campaignName || "", status: "done", adsetIds: [], ads: [] };
+  if (plan.placement === "audiences") {
+    const {runAudiences} = await import("./audience-run");
+    const {repositories} = await import("./repositories");
+    const {meta} = await import("./server");
+    const {authorizeRun} = await import("./run-approval");
+    const {invalidateReads} = await import("./mcp/context");
+    try {
+      return await runAudiences(user, planJob, result, (await repositories()).jobs, await meta(user), () => authorizeRun(user, planJob));
+    } finally {
+      invalidateReads(user);
+    }
+  }
   const groups = plan.placement === "ads" ? [] : plan.structureGroups?.length ? plan.structureGroups : [{ key: "legacy", name: plan.adsetName }];
   const targetSets = new Map<string, string>();
   let targetCampaign = plan.campaign;
@@ -100,6 +112,7 @@ export async function executeRun(user: string, runId: string, injected?: RunDeps
     const payload = kind === "template"
       ? { kind, runId, runName: plan.runName, runIndex: 1, runTotal: plan.runTotal, account: plan.account, campaign: plan.campaign, name: plan.campaignName, adsetIds: [plan.adset], adsetName: group.name }
       : { kind, runId, runName: plan.runName, runIndex: i + 1, runTotal: plan.runTotal, account: plan.account, campaign: targetCampaign, adset: plan.adset, name: group.name };
+    if (plan.audiences) Object.assign(payload, {audiences:plan.audiences});
     let structure: JobView | undefined = operations.find((job) => job.kind === kind && Number(job.payload.runIndex) === i + 1);
     try {
       if (!structure) structure = { ...(await create(user, payload, deps)), kind } as JobView;

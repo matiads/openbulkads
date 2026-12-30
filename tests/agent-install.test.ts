@@ -29,7 +29,7 @@ test("each key gets its own instructions and every tool says whether it writes",
   assert.match(instructionsFor("approver", { MCP_STATUS_CHANGES: "true" }), /activate_ads/);
   const all = [...toolsFor("operator"), ...toolsFor("approver", { MCP_STATUS_CHANGES: "true" })];
   const writes = [...new Set(all.filter((tool) => !tool.annotations?.readOnlyHint).map((tool) => tool.name))].sort();
-  assert.deepEqual(writes, ["activate_ads", "approve_run", "execute_plan", "pause_ads", "plan_campaign", "retry_run"]);
+  assert.deepEqual(writes, ["activate_ads", "approve_run", "execute_plan", "pause_ads", "plan_audiences", "plan_campaign", "retry_run"]);
   assert.deepEqual([...new Set(all.filter((tool) => tool.annotations?.destructiveHint).map((tool) => tool.name))].sort(), ["activate_ads", "pause_ads"]);
 });
 

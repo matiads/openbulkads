@@ -35,6 +35,11 @@ Las recibe todo agente que se conecta con la clave operadora. Están en `lib/mcp
 - Todo se crea en pausa y siempre desde la app, para que quede en Historial.
 - Los límites de Meta van primero: sin consultas repetidas y, si pide una pausa, se espera.
 
+## Públicos por MCP
+
+- Consultá `audience_presets`, `list_audience_sources` y `list_audiences` antes de preparar `plan_audiences`. Mostrá el preview completo. Nunca pegues contactos en el chat.
+- La aprobación de públicos solo crea o reutiliza públicos. Para reemplazar inclusiones y exclusiones usá un plan de anuncios con conjunto nuevo y aprobación propia.
+
 ## Lo que no se puede romper
 
 - **Todo se crea en pausa.** Encender es una acción aparte, opcional, deshabilitada por defecto y con vista previa.

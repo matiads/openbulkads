@@ -241,7 +241,7 @@ test("only the approver key with the switch on can turn ads on or off; nothing d
   assert.deepEqual(toolsFor("operator", on), mcpTools);
   assert.equal(toolsFor("operator").some((t) => t.name === "approve_run"), false);
   assert.deepEqual(toolsFor(undefined), []);
-  assert.deepEqual(mcpTools.map((t) => t.name).sort(), ["execute_plan", "get_ad", "get_limits", "get_run", "list_accounts", "list_ads", "list_campaigns", "list_drive_folder", "plan_campaign", "retry_run"]);
+  assert.deepEqual(mcpTools.map((t) => t.name).sort(), ["audience_presets", "execute_plan", "get_ad", "get_audience", "get_limits", "get_run", "list_accounts", "list_ads", "list_audience_sources", "list_audiences", "list_campaigns", "list_drive_folder", "plan_audiences", "plan_campaign", "retry_run"]);
 });
 
 import { createHmac } from "node:crypto";

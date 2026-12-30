@@ -4,6 +4,7 @@ export type PreviewAd = {
   whatsappMessage?: string; whatsappGreeting?: string;
 };
 export type PreviewPlan = {
+  audiences?: {include:string[]; exclude:string[]};
   account: string; placement: string; campaignName?: string; adsetName?: string; page: string; instagram: string;
   labels: { kind: string; campaign: string; modelAdset: string; modelAd: string; adsets: Record<string, string>; whatsapp?: Record<string, string>; whatsappModel?: { greeting: string; customerMessages: string[] }; budget?: string };
   ads: PreviewAd[];
@@ -42,6 +43,7 @@ export function renderPreview(plan: PreviewPlan): string {
     ...(plan.labels.budget ? [`**Presupuesto:** ${plan.labels.budget}`] : []),
     `**Página e Instagram:** ${plan.page} / ${[...new Set(plan.ads.map((a) => a.instagramIdentity || plan.instagram || "sin Instagram"))].join(", ")}`,
     `**Anuncio base:** ${line(`${plan.labels.modelAd} (conjunto ${plan.labels.modelAdset})`)}`,
+    ...(plan.audiences ? [`**Reemplazar públicos del modelo:** incluir ${plan.audiences.include.join(", ") || "ninguno"} · excluir ${plan.audiences.exclude.join(", ") || "ninguno"}`] : []),
     `**Estado:** todo en pausa`,
   ];
   plan.ads.forEach((ad, i) => {

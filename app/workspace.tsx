@@ -2565,9 +2565,19 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                     </dl>
                   </section>
                   {selectedRun.plan?.state?.runError && <p role="alert">{selectedRun.plan.state.runError}</p>}
-                  {selectedRun.plan?.status === "pending_approval" && (
+                  {inspector.plan?.placement === "audiences" && <section className="inspector-block">
+                    <h3>Públicos</h3>
+                    <p style={{whiteSpace:"pre-wrap"}}>{selectedRun.plan?.state?.approval?.preview}</p>
+                    {inspector.adJobs.map(job => <div className="review-ad" key={job.id}>
+                      <strong>{job.payload.name}</strong>
+                      <p>{job.state?.reused ? "Reutilizado" : job.state?.audienceId ? "ID " + job.state.audienceId : stageLabel[job.state?.stage] || "Pendiente"}</p>
+                      {job.state?.error && <p role="alert">{job.state.error}</p>}
+                    </div>)}
+                  </section>}
+                  {inspector.plan?.placement !== "audiences" && selectedRun.plan?.status === "pending_approval" && (
                     <section className="inspector-block">
                       <h3>Plan para aprobar</h3>
+                      {inspector.plan.audiences && <p>Reemplazar públicos del modelo · Incluir {inspector.plan.audiences.include.join(", ") || "ninguno"} · Excluir {inspector.plan.audiences.exclude.join(", ") || "ninguno"}</p>}
                       <p>Campaña {inspector.plan.campaignName || inspector.plan.campaign} · Conjunto {inspector.plan.adsetName || inspector.plan.adset}</p>
                       {inspector.plan.ads.map((ad: { runIndex: number; name: string; source: string; adset: string; page?: string; instagram?: string; instagramPermalink?: string; instagramMedia?: string; instagramCaption?: string; creative?: string; drive?: string; message?: string; title?: string; description?: string; urlTags?: string; cta?: string; link?: string; whatsappMessage?: string; whatsappGreeting?: string }) => (
                         <div key={ad.runIndex} className="review-ad">
@@ -2612,7 +2622,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                       )}
                     </section>
                   )}
-                  {inspector.adJobs[0]?.kind === "status-change" ? <StatusChangeDetail job={inspector.adJobs[0]} /> : <section className="inspector-block">
+                  {inspector.plan?.placement === "audiences" ? null : inspector.adJobs[0]?.kind === "status-change" ? <StatusChangeDetail job={inspector.adJobs[0]} /> : <section className="inspector-block">
                     <h3>Anuncios procesados ({inspector.adJobs.length})</h3>
                     <div className="inspector-ads">
                       {inspector.adJobs.map((j) => {
@@ -2658,7 +2668,7 @@ export default function AdsWorkspace({ nodeRuntime = false }: { nodeRuntime?: bo
                 </div>
                 {selectedRun.plan?.status === "pending_approval" && (
                   <div className="inspector-foot">
-                    <button className="primary" disabled={busy} onClick={() => startSavedRun(selectedRun, "approve")}>Aprobar y crear en pausa</button>
+                    <button className="primary" disabled={busy} onClick={() => startSavedRun(selectedRun, "approve")}>{inspector.plan?.placement === "audiences" ? "Aprobar públicos" : "Aprobar y crear en pausa"}</button>
                   </div>
                 )}
                 {inspector.s.canResume && (

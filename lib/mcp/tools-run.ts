@@ -1,3 +1,5 @@
+import { selection, checkSelection } from "../audience-targeting";
+import { submitAudiences } from "./tools-audiences";
 import { requireMcpAccount } from "./scope";
 export { runAndRecord } from "../run-executor";
 import { instagramIdentity, resolveInstagramMedia } from "../instagram-post";
@@ -50,6 +52,7 @@ function checkStructure(p: { placement: string; targetAdset?: string; campaignNa
 }
 
 const planInput = z.object({
+  audiences: selection.optional(),
   account: z.string().regex(/^(act_)?\d+$/, "debe ser un ID de cuenta (act_123 o 123)"),
   modelAd: metaId,
   placement: z.enum(PLACEMENTS).default("campaign"),
@@ -66,6 +69,7 @@ const planAd = z.object({
   name: adName, source: z.enum(["drive", "upload", "existing", "instagram-post"]), type: z.enum(["image", "video"]).optional(), drive: z.string().optional(), uploadKey: z.string().optional(), fileName: z.string().optional(), creative: metaId.optional(), instagramMedia: metaId.optional(), instagramIdentity: metaId.optional(), instagramPermalink: z.string().optional(), instagramCaption: z.string().optional(), adset: metaId, ...copyFields, ...whatsappFields,
 }).strict();
 const planSchema = z.object({
+  audiences: selection.optional(),
   version: z.literal(3), account: z.string().regex(/^act_\d+$/), modelAd: metaId, placement: z.enum(PLACEMENTS), runName: name, campaignName: name.optional(), adsetName: name.optional(),
   modelCampaign: metaId, modelAdset: metaId, targetAdset: metaId, modelCreative: metaId, page: metaId, instagram: metaId.or(z.literal("")),
   labels: z.object({ kind: z.string(), campaign: z.string(), modelAdset: z.string(), modelAd: z.string(), adsets: z.record(z.string(), z.string()), whatsapp: z.record(z.string(), z.string()).optional(), whatsappModel: z.object({ greeting: z.string(), customerMessages: z.array(z.string()) }).strict().optional(), budget: z.string().optional() }).strict(),
@@ -97,7 +101,7 @@ export function runPlanPayload(plan: Plan, id: string) {
   return {
     kind: "run-plan", runId: id, runName: plan.runName, runTotal, account: plan.account, campaign: plan.modelCampaign, adset: plan.targetAdset, placement: plan.placement,
     ...(plan.placement === "campaign" ? { campaignName: plan.campaignName } : {}), ...(plan.placement !== "ads" ? { adsetName: plan.adsetName } : {}),
-    structureGroups: groups, ads,
+    structureGroups: groups, ads, ...(plan.audiences ? {audiences:plan.audiences} : {}),
   };
 }
 
@@ -125,6 +129,7 @@ export const runTools: McpTool<McpContext>[] = [
         account: { type: "string", description: "Cuenta, por ejemplo act_900000000000001" },
         modelAd: { type: "string", description: "ID del anuncio modelo (ver get_ad)" },
         placement: { type: "string", enum: ["ads", "adset", "campaign"], description: "Estructura; por defecto campaign" },
+        audiences: { ...z.toJSONSchema(selection), description: "Solo conjuntos nuevos. Reemplaza las dos listas de públicos del modelo. Pasá include y exclude con IDs, [] vacía esa lista." },
         targetAdset: { type: "string", description: "Sólo placement ads: conjunto destino (por defecto el del modelo)" },
         campaignName: { type: "string", description: "Requerido con placement campaign" },
         adsetName: { type: "string", description: "Requerido con placement adset o campaign" },
@@ -164,6 +169,10 @@ export const runTools: McpTool<McpContext>[] = [
       if (new Set(names).size !== names.length) throw new Error("Los nombres de los anuncios deben ser distintos.");
       for (const a of input.ads) if (a.drive) driveUrl(a.drive);
       requireMcpAccount(await session.selectedAccounts(), input.account);
+      if (input.audiences) {
+        if (input.placement === "ads") throw Error("Solo podés elegir públicos para conjuntos nuevos.");
+        await checkSelection(session.call,input.account,input.audiences);
+      }
       const { files } = session;
       if (!files && input.ads.some((a) => a.file)) throw new Error("Este servidor no tiene configurada la carpeta de archivos (MCP_FILES_ROOT).");
       // Every file is checked before the first call to Meta.
@@ -196,6 +205,7 @@ export const runTools: McpTool<McpContext>[] = [
       const phone = v.adset?.promoted_object?.whatsapp_phone_number;
       if (phone) whatsapp[v.adset.id] = phone;
       const plan: Plan = {
+        ...(input.audiences ? {audiences:input.audiences} : {}),
         version: 3, account: target, modelAd: input.modelAd, placement: input.placement,
         runName: input.placement === "campaign" ? input.campaignName! : `${v.campaign.name} · ${input.ads.length} anuncio${input.ads.length === 1 ? "" : "s"}`,
         ...(input.placement === "campaign" ? { campaignName: input.campaignName } : {}), ...(input.placement !== "ads" ? { adsetName: input.adsetName } : {}),
@@ -281,6 +291,7 @@ export const runTools: McpTool<McpContext>[] = [
     async run(args, ctx) {
       const session = await ctx.resolve();
       const { planSecret, now } = writable(session);
+      if ((args.plan as {kind?:string})?.kind === "audiences") return submitAudiences(session, args.plan as Parameters<typeof submitAudiences>[1], args.planId);
       const plan = (args.plan || {}) as Plan;
       if (!verifyPlan(planSecret, session.user, plan, args.planId) || !planSchema.safeParse(plan).success) throw new Error("El plan no coincide con su planId. Volvé a llamar a plan_campaign y mostrale el plan al usuario.");
       if (!(Date.parse(plan.expiresAt) >= now())) throw new Error("El plan venció. Volvé a llamar a plan_campaign.");
@@ -295,6 +306,15 @@ export const runTools: McpTool<McpContext>[] = [
     async run(args, ctx) {
       const input = parseArgs(z.object({ runId }), args);
       const { jobs, plan, planStatus, approval, runError } = await findRun(await ctx.resolve(), input.runId);
+      if (plan.placement === "audiences") {
+        const audiences = jobs.filter(job => job.kind === "audience").map(job => ({name:job.payload.name,status:job.status,...job.state}));
+        const status = planStatus === "pending_approval" ? planStatus : runError ? "failed"
+          : audiences.some(a=>a.status==="uncertain") ? "uncertain"
+          : audiences.some(a=>a.status==="failed") ? "partial"
+          : audiences.some(a=>a.status==="waiting") ? "waiting"
+          : audiences.length===plan.runTotal && audiences.every(a=>a.status==="done") ? "done" : "running";
+        return {runId:input.runId,status,preview:approval.preview,expiresAt:approval.expiresAt,audiences,error:runError};
+      }
       const target = runTarget(plan.placement === "ads" ? plan : undefined, jobs);
       const structure = jobs.filter((job) => job.kind === "template" || job.kind === "adset-copy");
       const ads = [...plan.ads].sort((a, b) => a.runIndex - b.runIndex).map((planned) => {
