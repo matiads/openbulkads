@@ -1,3 +1,4 @@
+import { selection, checkSelection } from "./audience-targeting";
 import { recoverySource } from "@/lib/recovery-source";
 import { repositories } from "@/lib/repositories";
 import { selectTemplateSets } from "@/lib/template-selection";
@@ -50,6 +51,7 @@ const adSchema = z.object({
   whatsappGreeting: z.string().trim().min(1).max(MAX_GREETING).optional(),
 });
 const templateSchema = z.object({
+  audiences: selection.optional(),
   ...runFields,
   kind: z.literal("template"),
   account: z.string(),
@@ -59,6 +61,7 @@ const templateSchema = z.object({
   adsetName: z.string().trim().min(1).max(200).optional(),
 });
 const adsetCopySchema = z.object({
+  audiences: selection.optional(),
   ...runFields,
   kind: z.literal("adset-copy"),
   account: z.string(),
@@ -72,6 +75,7 @@ const runStructureGroupSchema = z.object({
   rowKeys: z.array(z.string().min(1).max(100)).max(50).optional(),
 });
 const runPlanSchema = z.object({
+  audiences: selection.optional(),
   ...runFields,
   kind: z.literal("run-plan"),
   account: z.string(),
@@ -127,6 +131,10 @@ export async function prepareJob(user: string, input: any, reader?: MetaReader) 
   const call = reader ?? createReadMemo(60_000)(await meta(user));
   const p: any = input.kind === "campaign" ? campaignSchema.parse(input) : input.kind === "template" ? templateSchema.parse(input) : input.kind === "adset-copy" ? adsetCopySchema.parse(input) : input.kind === "run-plan" ? runPlanSchema.parse(input) : adSchema.parse(input);
   p.account = account(p.account);
+  if (p.audiences && p.kind !== "run-plan") {
+    if (p.kind === "template" && (!p.adsetName || p.adsetIds?.length !== 1)) throw Error("Elegí un único conjunto nuevo.");
+    await checkSelection(call,p.account,p.audiences);
+  }
   let state: any = {}, initialStatus = "ready";
   if (p.kind === "run-plan") {
     for (const ad of p.ads) {
@@ -257,7 +265,10 @@ export async function prepareJob(user: string, input: any, reader?: MetaReader) 
 }
 // Validates and stores one owner-scoped job. Shared by POST /api/jobs and server-side runs.
 export async function createJob(user: string, input: any, approval?: RunApproval, reader?: MetaReader) {
-  const { payload: p, state, status } = await prepareJob(user, input, reader);
+  // Only the server can supply approval metadata for a signed audience batch.
+  const { payload: p, state, status } = approval?.source === "mcp" && input.kind === "run-plan" && input.placement === "audiences"
+    ? {payload:input,state:{stage:"planned"},status:"done"}
+    : await prepareJob(user, input, reader);
   if (approval && p.kind !== "run-plan") throw new Error("Sólo se pueden aprobar planes.");
   const initialStatus = approval ? "pending_approval" : status;
   if (approval) Object.assign(state, { stage: "pending_approval", approval });

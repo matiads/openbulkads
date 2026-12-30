@@ -8,6 +8,7 @@ import { localFiles, type LocalFiles } from "./local-file";
 const READ_TTL_MS = 5 * 60_000;
 // Requests are stateless, so reads are remembered per owner across them.
 const readers = new Map<string, ReturnType<typeof createReadMemo>>();
+export function invalidateReads(user: string) { readers.delete(user); }
 function readerFor(user: string) {
   let reader = readers.get(user);
   if (!reader) readers.set(user, (reader = createReadMemo(READ_TTL_MS)));

@@ -1,3 +1,4 @@
+import { targetingForCopy, verifySelection } from "./audience-targeting";
 import { hasWhatsappOverride, keepsWhatsappMessage } from "@/lib/whatsapp-message";
 import { recoverySource } from "@/lib/recovery-source";
 import { repositories } from "@/lib/repositories";
@@ -23,6 +24,7 @@ export async function advanceJob(user: string, jobId: unknown, retryPreparation?
     const jobs = (await repositories()).jobs;
     job = await jobs.get(jobId, user);
     if (!job) throw new Error("Trabajo inexistente.");
+    if (job.kind === "audience") throw new Error("Retomá el plan completo de públicos.");
     if (retryPreparation === true) {
       if (job.status !== 'failed' || !canResumeRejectedJob({ ...job, state: JSON.parse(job.state) })) throw new Error("Este error no permite retomar automáticamente. Revisá el historial.");
       if (!await jobs.prepareRetry(job.id, user, Date.now())) throw new Error("El trabajo ya cambió de estado.");
@@ -139,10 +141,11 @@ export async function advanceJob(user: string, jobId: unknown, retryPreparation?
         delete s.attributionRejected;
         if (s.copiedSets.length === s.sets.length) s.stage = p.adsetName && s.copiedSets.length === 1 ? "rename_copied_set" : "verify_template";
       } else if (s.stage === "rename_copied_set") {
-        await call(s.copiedSets[0].id, { name: p.adsetName, status: "PAUSED" }, "POST");
+        await call(s.copiedSets[0].id, { ...await targetingForCopy(call,s.copiedSets[0].id,p.audiences), name: p.adsetName, status: "PAUSED" }, "POST");
         s.copiedSets[0].name = p.adsetName;
         s.stage = "verify_template";
       } else if (s.stage === "verify_template") {
+        if (p.audiences) await verifySelection(call,s.copiedSets[0].id,p.audiences);
         const v = await call(s.campaignId, {
           fields: "id,name,status,adsets{id,name,status}",
         });
@@ -172,9 +175,10 @@ export async function advanceJob(user: string, jobId: unknown, retryPreparation?
         if (!s.adsetId) throw new MetaError("Meta no devolvió el ID del conjunto copiado.", 0, "", true);
         s.stage = "rename_adset";
       } else if (s.stage === "rename_adset") {
-        await call(s.adsetId, { name: p.name, status: "PAUSED" }, "POST");
+        await call(s.adsetId, { ...await targetingForCopy(call,s.adsetId,p.audiences), name: p.name, status: "PAUSED" }, "POST");
         s.stage = "verify_adset";
       } else if (s.stage === "verify_adset") {
+        await verifySelection(call,s.adsetId,p.audiences);
         const v = await call(s.adsetId, { fields: "id,name,status,campaign_id" });
         if (v.status !== "PAUSED" || v.campaign_id !== p.campaign) throw new Error("Revisá el conjunto nuevo en Ads Manager.");
         s.stage = "done";
